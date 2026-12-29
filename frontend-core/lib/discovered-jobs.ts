@@ -65,7 +65,7 @@ function isEmploymentType(value: unknown): value is DiscoveredJob['employment_ty
 }
 
 function isPublicationStatus(value: unknown): value is DiscoveredJob['publication_status'] {
-  return value === 'published' || value === 'unpublished';
+  return value === 'published' || value === 'unpublished' || value === 'retired';
 }
 
 function normalizeEmploymentType(value: unknown): DiscoveredJob['employment_type'] | null {
@@ -80,7 +80,7 @@ function normalizeEmploymentType(value: unknown): DiscoveredJob['employment_type
 
 function normalizePublicationStatus(value: unknown): DiscoveredJob['publication_status'] | null {
   if (value === undefined || value === null || value === '') return 'published';
-  if (value === 'published' || value === 'unpublished') return value;
+  if (value === 'published' || value === 'unpublished' || value === 'retired') return value;
   return null;
 }
 

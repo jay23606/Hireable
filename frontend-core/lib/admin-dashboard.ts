@@ -5,6 +5,7 @@ export interface MsotDashboardSummary {
   total: number;
   published: number;
   unpublished: number;
+  retired: number;
   totalApplicants: number;
   recentJobs: MsotJobWithApplicants[];
 }
@@ -25,10 +26,12 @@ export function summarizeMsotJobs(
 ): MsotDashboardSummary {
   let published = 0;
   let unpublished = 0;
+  let retired = 0;
   let totalApplicants = 0;
 
   for (const job of jobs) {
     if (job.publication_status === 'published') published += 1;
+    else if (job.publication_status === 'retired') retired += 1;
     else unpublished += 1;
     totalApplicants += job.applicants.length;
   }
@@ -41,6 +44,7 @@ export function summarizeMsotJobs(
     total: jobs.length,
     published,
     unpublished,
+    retired,
     totalApplicants,
     recentJobs,
   };

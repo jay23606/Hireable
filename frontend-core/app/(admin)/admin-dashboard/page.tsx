@@ -3,6 +3,7 @@ import { AdminDashboardOverview } from '@/components/admin/AdminDashboardOvervie
 import { hasAdminRole } from '@/lib/admin-dashboard';
 import { DISCOVERED_JOB_COLUMNS, normalizeDiscoveredJobs } from '@/lib/discovered-jobs';
 import {
+  CONFIRMED_APPLICATION_STATUS_VALUES,
   buildMsotJobApplicantView,
   collectApplicationStudentIds,
   type MsotJobWithApplicants,
@@ -55,6 +56,7 @@ async function loadAdminDashboard(): Promise<DashboardData> {
     .from('application_tracker')
     .select('student_id,job_id,status,applied_at,created_at')
     .in('job_id', jobIds)
+    .in('status', [...CONFIRMED_APPLICATION_STATUS_VALUES])
     .order('applied_at', { ascending: false });
 
   if (applicationsError) {

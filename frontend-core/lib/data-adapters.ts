@@ -110,7 +110,10 @@ function normalizeEmploymentType(value: unknown): JobPosting['employmentType'] {
 }
 
 function normalizeJobStatus(value: unknown): JobStatus {
-  return readString(value).toLowerCase() === 'unpublished' ? 'unpublished' : 'published';
+  const status = readString(value).toLowerCase();
+  if (status === 'unpublished') return 'unpublished';
+  if (status === 'retired') return 'retired';
+  return 'published';
 }
 
 export function normalizeDiscoveredJobs(value: unknown): JobPosting[] {

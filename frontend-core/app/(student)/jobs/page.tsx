@@ -72,7 +72,9 @@ function JobsWorkspace() {
       }
       const rawJobs = typeof payload === 'object' && payload !== null && 'jobs' in payload ? payload.jobs : [];
       setDiscoveredMatches(
-        normalizeDiscoveredJobs(rawJobs).filter((job) => matchesJobProfile(job, matchProfile))
+        normalizeDiscoveredJobs(rawJobs).filter(
+          (job) => job.status === 'published' && matchesJobProfile(job, matchProfile),
+        ),
       );
     } catch (error) {
       setDiscoveryError(error instanceof Error ? error.message : 'Discovery unavailable.');

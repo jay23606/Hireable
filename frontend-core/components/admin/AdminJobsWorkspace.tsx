@@ -4,16 +4,19 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  Archive,
   ArrowUpRight,
   BriefcaseBusiness,
   Building2,
   CalendarDays,
   Eye,
   EyeOff,
+  History,
   Loader2,
   MapPin,
   Pencil,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   Users,
@@ -39,12 +42,30 @@ import {
 } from '@/lib/admin-dashboard';
 import { supabase } from '@/lib/supabase-client';
 import { revalidateJobsCache } from '@/app/actions/revalidate-jobs';
-import type { MsotJobWithApplicants } from '@/lib/msot-jobs';
+import type {
+  MsotJobAuditLog,
+  MsotJobLifecycleAction,
+  MsotJobWithApplicants,
+} from '@/lib/msot-jobs';
 import type { DiscoveredJob } from '@/types';
 
 interface AdminJobsWorkspaceProps {
   jobs: MsotJobWithApplicants[];
   loadError: string | null;
+  auditLogs?: MsotJobAuditLog[];
+  auditError?: string | null;
+}
+
+interface AuditPayload {
+  jobId: string;
+  action: MsotJobLifecycleAction;
+  previousStatus: DiscoveredJob['publication_status'] | null;
+  nextStatus: DiscoveredJob['publication_status'] | null;
+  title: string;
+  company: string;
+  summary: string;
+  changes?: Record<string, unknown>;
+  applicantUserIds?: string[];
 }
 
 const INITIAL_FORM: MsotJobFormInput = {
@@ -100,7 +121,13 @@ function isEmploymentType(value: string): value is DiscoveredJob['employment_typ
 }
 
 function isPublicationStatus(value: string): value is DiscoveredJob['publication_status'] {
-  return value === 'published' || value === 'unpublished';
+  return value === 'published' || value === 'unpublished' || value === 'retired';
+}
+
+function statusBadgeClasses(status: DiscoveredJob['publication_status']): string {
+  if (status === 'published') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300';
+  if (status === 'retired') return 'border-amber-500/30 bg-amber-500/10 text-amber-300';
+  return 'border-stone-700 bg-stone-900 text-stone-400';
 }
 
 async function refreshJobsCacheWithNotice(): Promise<void> {
@@ -114,9 +141,17 @@ async function refreshJobsCacheWithNotice(): Promise<void> {
   }
 }
 
-export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps) {
+const EMPTY_AUDIT_LOGS: MsotJobAuditLog[] = [];
+
+export function AdminJobsWorkspace({
+  jobs,
+  loadError,
+  auditLogs = EMPTY_AUDIT_LOGS,
+  auditError = null,
+}: AdminJobsWorkspaceProps) {
   const router = useRouter();
   const [jobList, setJobList] = useState<MsotJobWithApplicants[]>(jobs);
+  const [auditList, setAuditList] = useState<MsotJobAuditLog[]>(auditLogs);
   const [form, setForm] = useState<MsotJobFormInput>(INITIAL_FORM);
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MsotJobWithApplicants | null>(null);
@@ -126,6 +161,42 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
   useEffect(() => {
     setJobList(jobs);
   }, [jobs]);
+
+  useEffect(() => {
+    setAuditList(auditLogs);
+  }, [auditLogs]);
+
+  const recordLifecycleEvent = async (payload: AuditPayload): Promise<number | null> => {
+    try {
+      const response = await fetch('/api/admin/jobs/audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        warning?: string | null;
+        auditLog?: MsotJobAuditLog | null;
+        notifiedCount?: number;
+      } | null;
+
+      if (!response.ok) {
+        toast.warning(`Job updated, but audit log/notifications failed: ${body?.error || 'Request rejected.'}`);
+        return null;
+      }
+
+      if (body?.auditLog) {
+        setAuditList((current) => [body.auditLog as MsotJobAuditLog, ...current].slice(0, 25));
+      }
+      if (body?.warning) {
+        toast.warning(body.warning);
+      }
+      return typeof body?.notifiedCount === 'number' ? body.notifiedCount : null;
+    } catch {
+      toast.warning('Job updated, but audit log/notifications could not be recorded.');
+      return null;
+    }
+  };
 
   const summary = useMemo(() => summarizeMsotJobs(jobList), [jobList]);
 
@@ -160,6 +231,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
 
     try {
       if (editingJobId) {
+        const previousJob = jobList.find((job) => job.id === editingJobId) ?? null;
         const { data, error } = await supabase
           .from('discovered_jobs')
           .update({
@@ -202,6 +274,21 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
             : job
         )));
         await refreshJobsCacheWithNotice();
+        await recordLifecycleEvent({
+          jobId: editingJobId,
+          action: previousJob && previousJob.publication_status !== normalized.publicationStatus
+            ? (normalized.publicationStatus === 'published'
+                ? 'published'
+                : normalized.publicationStatus === 'retired'
+                  ? 'retired'
+                  : 'unpublished')
+            : 'updated',
+          previousStatus: previousJob?.publication_status ?? null,
+          nextStatus: normalized.publicationStatus,
+          title: normalized.title,
+          company: normalized.company,
+          summary: `Updated "${normalized.title}" (${normalized.publicationStatus}).`,
+        });
         resetForm();
         toast.success('MSOT job updated.');
         router.refresh();
@@ -254,11 +341,22 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
       };
       setJobList((current) => [createdJob, ...current]);
       await refreshJobsCacheWithNotice();
+      await recordLifecycleEvent({
+        jobId: id,
+        action: normalized.publicationStatus === 'published' ? 'published' : 'created',
+        previousStatus: null,
+        nextStatus: normalized.publicationStatus,
+        title: normalized.title,
+        company: normalized.company,
+        summary: normalized.publicationStatus === 'published'
+          ? `Published "${normalized.title}" at ${normalized.company}.`
+          : `Saved draft "${normalized.title}" at ${normalized.company}.`,
+      });
       resetForm();
       toast.success(
         normalized.publicationStatus === 'published'
           ? 'MSOT job published to the student feed.'
-          : 'MSOT job saved as unpublished.',
+          : 'MSOT job saved as draft (unpublished).',
       );
       router.refresh();
     } catch (error: unknown) {
@@ -269,10 +367,14 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
     }
   };
 
-  const handleTogglePublish = async (job: MsotJobWithApplicants): Promise<void> => {
+  const updateJobStatus = async (
+    job: MsotJobWithApplicants,
+    nextStatus: DiscoveredJob['publication_status'],
+    action: MsotJobLifecycleAction,
+    successMessage: string,
+    summaryText: string,
+  ): Promise<void> => {
     if (pendingJobId) return;
-    const nextStatus: DiscoveredJob['publication_status'] =
-      job.publication_status === 'published' ? 'unpublished' : 'published';
     setPendingJobId(job.id);
     try {
       const { data, error } = await supabase
@@ -297,7 +399,16 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
         updateField('publicationStatus', nextStatus);
       }
       await refreshJobsCacheWithNotice();
-      toast.success(nextStatus === 'published' ? 'Job posting published.' : 'Job posting unpublished.');
+      await recordLifecycleEvent({
+        jobId: job.id,
+        action,
+        previousStatus: job.publication_status,
+        nextStatus,
+        title: job.title,
+        company: job.company,
+        summary: summaryText,
+      });
+      toast.success(successMessage);
       router.refresh();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unable to update publication status.';
@@ -307,9 +418,44 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
     }
   };
 
+  const handleTogglePublish = async (job: MsotJobWithApplicants): Promise<void> => {
+    const nextStatus: DiscoveredJob['publication_status'] =
+      job.publication_status === 'published' ? 'unpublished' : 'published';
+    await updateJobStatus(
+      job,
+      nextStatus,
+      nextStatus === 'published' ? 'published' : 'unpublished',
+      nextStatus === 'published' ? 'Job posting published.' : 'Job posting unpublished.',
+      nextStatus === 'published'
+        ? `Published "${job.title}" at ${job.company}.`
+        : `Unpublished "${job.title}" at ${job.company}.`,
+    );
+  };
+
+  const handleRetire = async (job: MsotJobWithApplicants): Promise<void> => {
+    await updateJobStatus(
+      job,
+      'retired',
+      'retired',
+      'Job posting retired and hidden from students.',
+      `Retired "${job.title}" at ${job.company}.`,
+    );
+  };
+
+  const handleRestore = async (job: MsotJobWithApplicants): Promise<void> => {
+    await updateJobStatus(
+      job,
+      'unpublished',
+      'restored',
+      'Job posting restored as draft (unpublished).',
+      `Restored "${job.title}" at ${job.company} to draft.`,
+    );
+  };
+
   const handleConfirmDelete = async (): Promise<void> => {
     if (!deleteTarget || pendingJobId) return;
-    const targetId = deleteTarget.id;
+    const target = deleteTarget;
+    const targetId = target.id;
     setPendingJobId(targetId);
     try {
       const { data, error } = await supabase
@@ -328,6 +474,16 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
       if (editingJobId === targetId) resetForm();
       setDeleteTarget(null);
       await refreshJobsCacheWithNotice();
+      await recordLifecycleEvent({
+        jobId: targetId,
+        action: 'deleted',
+        previousStatus: target.publication_status,
+        nextStatus: null,
+        title: target.title,
+        company: target.company,
+        summary: `Deleted "${target.title}" at ${target.company}.`,
+        applicantUserIds: target.applicants.map((applicant) => applicant.userId),
+      });
       toast.success('Job posting deleted.');
       router.refresh();
     } catch (error: unknown) {
@@ -353,7 +509,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
               Publish, edit, unpublish, or retire verified partner roles and track candidate applicants.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
               <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Total</p>
               <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.total}</p>
@@ -363,8 +519,12 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
               <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.published}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
-              <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Unpublished</p>
+              <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Drafts</p>
               <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.unpublished}</p>
+            </div>
+            <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
+              <p className="font-mono text-xs uppercase tracking-wider text-amber-400">Retired</p>
+              <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.retired}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
               <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Applicants</p>
@@ -471,7 +631,10 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                 className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900 px-3.5 text-sm text-stone-200 outline-none focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
               >
                 <option value="published">Published</option>
-                <option value="unpublished">Unpublished</option>
+                <option value="unpublished">Draft (unpublished)</option>
+                {isEditing && form.publicationStatus === 'retired' && (
+                  <option value="retired">Retired</option>
+                )}
               </select>
             </div>
             <div className="sm:col-span-2">
@@ -557,6 +720,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                   {jobList.map((job) => {
                     const isRowPending = pendingJobId === job.id;
                     const isPublished = job.publication_status === 'published';
+                    const isRetired = job.publication_status === 'retired';
                     return (
                       <tr key={job.id} className="border-b border-stone-800/80 align-top transition-colors hover:bg-stone-900/40">
                         <td className="px-3 py-4">
@@ -568,11 +732,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                               <div className="flex flex-wrap items-center gap-2">
                                 <p className="font-semibold text-stone-100">{job.title}</p>
                                 <span
-                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${
-                                    isPublished
-                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                      : 'border-stone-700 bg-stone-900 text-stone-400'
-                                  }`}
+                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${statusBadgeClasses(job.publication_status)}`}
                                 >
                                   {job.publication_status}
                                 </span>
@@ -610,7 +770,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                               </div>
                               <ul className="max-h-36 space-y-2 overflow-y-auto pr-1" aria-label={`Applicants for ${job.title}`}>
                                 {job.applicants.map((applicant) => (
-                                  <li key={applicant.userId} className="flex items-center gap-2">
+                                  <li key={`${job.id}:${applicant.userId}`} className="flex items-center gap-2">
                                     <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-semibold text-stone-200">
                                       {initials(applicant.displayName)}
                                     </span>
@@ -628,32 +788,61 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                         </td>
                         <td className="px-3 py-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleTogglePublish(job)}
-                              disabled={isRowPending || isSubmitting}
-                              aria-label={`${isPublished ? 'Unpublish' : 'Publish'} ${job.title}`}
-                              title={isPublished ? 'Unpublish' : 'Publish'}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-stone-700 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
-                            >
-                              {isRowPending ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                              ) : isPublished ? (
-                                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                              ) : (
-                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => startEdit(job)}
-                              disabled={isRowPending || isSubmitting}
-                              aria-label={`Edit ${job.title}`}
-                              title="Edit"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-stone-700 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
+                            {isRetired ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRestore(job)}
+                                disabled={isRowPending || isSubmitting}
+                                aria-label={`Restore ${job.title}`}
+                                title="Restore to draft"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-amber-300 transition hover:border-amber-500/30 hover:bg-amber-500/10 disabled:opacity-40"
+                              >
+                                {isRowPending ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                ) : (
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                )}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleTogglePublish(job)}
+                                  disabled={isRowPending || isSubmitting}
+                                  aria-label={`${isPublished ? 'Unpublish' : 'Publish'} ${job.title}`}
+                                  title={isPublished ? 'Unpublish' : 'Publish'}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-stone-700 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
+                                >
+                                  {isRowPending ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : isPublished ? (
+                                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => startEdit(job)}
+                                  disabled={isRowPending || isSubmitting}
+                                  aria-label={`Edit ${job.title}`}
+                                  title="Edit"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-stone-700 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRetire(job)}
+                                  disabled={isRowPending || isSubmitting}
+                                  aria-label={`Retire ${job.title}`}
+                                  title="Retire"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-300 disabled:opacity-40"
+                                >
+                                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               onClick={() => setDeleteTarget(job)}
@@ -674,6 +863,46 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
             </div>
           )}
         </div>
+      </section>
+
+      <section
+        aria-labelledby="msot-audit-trail-heading"
+        className="rounded-2xl border border-stone-800 bg-stone-900 p-5 shadow-md shadow-black/40 sm:p-7"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <History className="h-4 w-4 text-orange-400" aria-hidden="true" />
+            <h2 id="msot-audit-trail-heading" className="text-base font-bold text-stone-100">
+              Lifecycle audit trail
+            </h2>
+          </div>
+          <span className="font-mono text-xs text-stone-400">{auditError ? '—' : `${auditList.length} event${auditList.length === 1 ? '' : 's'}`}</span>
+        </div>
+
+        {auditError ? (
+          <div role="alert" className="mt-4 rounded-xl border border-red-900/50 bg-red-950/40 p-3 text-xs text-red-300">
+            {auditError}
+          </div>
+        ) : auditList.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-dashed border-stone-800 px-4 py-6 text-center text-xs text-stone-400">
+            No lifecycle changes recorded yet.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-stone-800/80">
+            {auditList.map((entry) => (
+              <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <span className="mr-2 rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-stone-300">
+                    {entry.action}
+                  </span>
+                  <span className="text-stone-200">{entry.summary}</span>
+                  <span className="ml-2 text-stone-400">by {entry.actorName}</span>
+                </div>
+                <span className="font-mono text-[11px] text-stone-400">{formatDate(entry.createdAt)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>

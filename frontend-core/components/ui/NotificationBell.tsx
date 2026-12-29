@@ -10,7 +10,12 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { buildNotificationFeed, type NotificationItem } from '@/lib/notifications';
+import {
+  buildNotificationFeed,
+  type NotificationItem,
+  type StudentNotificationRecord,
+} from '@/lib/notifications';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase-client';
 import { loadFromStorage, saveToStorage } from '@/lib/storage';
 import { useInterviewStore } from '@/stores/interview-store';
 import { useJobStore } from '@/stores/job-store';
@@ -46,6 +51,7 @@ export function NotificationBell() {
   const jobsHydrated = useJobStore((state) => state.isHydrated);
   const [isOpen, setIsOpen] = useState(false);
   const [readIds, setReadIds] = useState<string[]>([]);
+  const [studentNotifications, setStudentNotifications] = useState<StudentNotificationRecord[]>([]);
   const [now, setNow] = useState<number | null>(null);
 
   useEffect(() => {
@@ -54,6 +60,46 @@ export function NotificationBell() {
     const interval = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !profile?.id) {
+      setStudentNotifications([]);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('student_notifications')
+          .select('id,title,message,kind,read_at,created_at')
+          .eq('student_id', profile.id)
+          .order('created_at', { ascending: false })
+          .limit(20);
+        if (error || cancelled || !Array.isArray(data)) return;
+
+        const normalized: StudentNotificationRecord[] = data.flatMap((row) => {
+          if (typeof row !== 'object' || row === null) return [];
+          const rec = row as Record<string, unknown>;
+          const id = typeof rec.id === 'string' ? rec.id : '';
+          const title = typeof rec.title === 'string' ? rec.title : '';
+          const message = typeof rec.message === 'string' ? rec.message : '';
+          const kind = typeof rec.kind === 'string' ? rec.kind : '';
+          const createdAt = typeof rec.created_at === 'string' ? rec.created_at : '';
+          const readAt = typeof rec.read_at === 'string' ? rec.read_at : null;
+          if (!id || !title || !message) return [];
+          return [{ id, title, message, kind, readAt, createdAt }];
+        });
+        setStudentNotifications(normalized);
+      } catch {
+        // Keep existing milestone notifications if persisted table is unavailable
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.id, isOpen]);
 
   const latestInterviewAt = useMemo(() => {
     const latest = [...sessions].sort((left, right) => (
@@ -80,6 +126,7 @@ export function NotificationBell() {
     jobsHydrated,
     latestJobId: latestJob?.id,
     jobsUpdatedAt: latestJob?.postedAt ?? latestJob?.updatedAt ?? latestJob?.createdAt,
+    studentNotifications,
   }, readIds), [
     jobsHydrated,
     latestInterviewAt,
@@ -90,6 +137,7 @@ export function NotificationBell() {
     readIds,
     remainingInterviews,
     review,
+    studentNotifications,
   ]);
 
   const unreadCount = notifications.filter((notification) => !notification.read).length;
@@ -101,6 +149,31 @@ export function NotificationBell() {
     ])).slice(-100);
     setReadIds(nextReadIds);
     saveToStorage(READ_NOTIFICATIONS_KEY, nextReadIds);
+
+    const unreadPersistedIds = studentNotifications
+      .filter((item) => !item.readAt)
+      .map((item) => item.id);
+    if (isSupabaseConfigured && profile?.id && unreadPersistedIds.length > 0) {
+      const readAt = new Date().toISOString();
+      const previous = studentNotifications;
+      setStudentNotifications((current) => current.map((item) => (
+        unreadPersistedIds.includes(item.id) ? { ...item, readAt } : item
+      )));
+      void (async () => {
+        try {
+          const { error } = await supabase
+            .from('student_notifications')
+            .update({ read_at: readAt })
+            .eq('student_id', profile.id)
+            .in('id', unreadPersistedIds);
+          if (error) {
+            setStudentNotifications(previous);
+          }
+        } catch {
+          setStudentNotifications(previous);
+        }
+      })();
+    }
   };
 
   return (

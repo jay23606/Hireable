@@ -160,7 +160,7 @@ export interface JobApplication {
   createdAt: string;
 }
 
-export type JobStatus = 'published' | 'unpublished';
+export type JobStatus = 'published' | 'unpublished' | 'retired';
 
 export interface DiscoveredJob {
   id: string;
@@ -177,7 +177,7 @@ export interface DiscoveredJob {
   is_remote: boolean;
   job_type: string;
   employment_type: 'full_time' | 'part_time' | 'contract' | 'internship';
-  publication_status: 'published' | 'unpublished';
+  publication_status: JobStatus;
   is_msot_post: boolean;
   posted_at: string;
 }

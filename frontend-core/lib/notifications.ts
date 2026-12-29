@@ -9,6 +9,15 @@ export interface NotificationItem {
   type: 'success' | 'info' | 'warning';
 }
 
+export interface StudentNotificationRecord {
+  id: string;
+  title: string;
+  message: string;
+  kind: string;
+  readAt?: string | null;
+  createdAt: string;
+}
+
 export interface NotificationFeedState {
   userId: string | null;
   targetRole?: string;
@@ -21,6 +30,17 @@ export interface NotificationFeedState {
   jobsHydrated: boolean;
   latestJobId?: string;
   jobsUpdatedAt?: string;
+  studentNotifications?: readonly StudentNotificationRecord[];
+}
+
+function studentNotificationType(kind: string): NotificationItem['type'] {
+  if (kind === 'msot_job_retired' || kind === 'msot_job_unpublished' || kind === 'msot_job_deleted') {
+    return 'warning';
+  }
+  if (kind === 'msot_job_published' || kind === 'msot_job_restored') {
+    return 'success';
+  }
+  return 'info';
 }
 
 function firstTimestamp(...values: Array<string | undefined>): string {
@@ -87,5 +107,17 @@ export function buildNotificationFeed(
     type: state.matchedJobCount > 0 ? 'success' : 'info',
   };
 
-  return [profileNotification, interviewNotification, jobsNotification];
+  const persistedItems: NotificationItem[] = (state.studentNotifications ?? []).map((item) => {
+    const id = `msot-${item.id}`;
+    return {
+      id,
+      title: item.title,
+      message: item.message,
+      timestamp: firstTimestamp(item.createdAt),
+      read: Boolean(item.readAt) || readSet.has(id),
+      type: studentNotificationType(item.kind),
+    };
+  });
+
+  return [...persistedItems, profileNotification, interviewNotification, jobsNotification];
 }
