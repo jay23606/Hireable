@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -8,15 +8,35 @@ import {
   BriefcaseBusiness,
   Building2,
   CalendarDays,
+  Eye,
+  EyeOff,
   Loader2,
   MapPin,
+  Pencil,
   Plus,
   ShieldCheck,
+  Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SkillsCombobox } from '@/components/admin/SkillsCombobox';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Label } from '@/components/ui/label';
+import {
+  summarizeMsotJobs,
+  validateMsotJobInput,
+  type MsotJobFormInput,
+} from '@/lib/admin-dashboard';
 import { supabase } from '@/lib/supabase-client';
 import { revalidateJobsCache } from '@/app/actions/revalidate-jobs';
 import type { MsotJobWithApplicants } from '@/lib/msot-jobs';
@@ -27,22 +47,13 @@ interface AdminJobsWorkspaceProps {
   loadError: string | null;
 }
 
-interface JobFormState {
-  title: string;
-  company: string;
-  location: string;
-  applicationUrl: string;
-  employmentType: DiscoveredJob['employment_type'];
-  requiredSkills: string[];
-  description: string;
-}
-
-const INITIAL_FORM: JobFormState = {
+const INITIAL_FORM: MsotJobFormInput = {
   title: '',
   company: 'MSOT Partner',
   location: '',
   applicationUrl: '',
   employmentType: 'full_time',
+  publicationStatus: 'published',
   requiredSkills: [],
   description: '',
 };
@@ -53,15 +64,6 @@ const EMPLOYMENT_LABELS: Record<DiscoveredJob['employment_type'], string> = {
   contract: 'Contract',
   internship: 'Internship',
 };
-
-function isHttpUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 function formatDate(value: string): string {
   if (!value) return 'Date unavailable';
@@ -80,63 +82,149 @@ function initials(value: string): string {
     .toUpperCase() || 'CA';
 }
 
+function toFormState(job: MsotJobWithApplicants): MsotJobFormInput {
+  return {
+    title: job.title,
+    company: job.company,
+    location: job.location,
+    applicationUrl: job.url,
+    employmentType: job.employment_type,
+    publicationStatus: job.publication_status,
+    requiredSkills: job.required_skills,
+    description: job.description,
+  };
+}
+
+function isEmploymentType(value: string): value is DiscoveredJob['employment_type'] {
+  return value === 'full_time' || value === 'part_time' || value === 'contract' || value === 'internship';
+}
+
+function isPublicationStatus(value: string): value is DiscoveredJob['publication_status'] {
+  return value === 'published' || value === 'unpublished';
+}
+
+async function refreshJobsCacheWithNotice(): Promise<void> {
+  try {
+    const result = await revalidateJobsCache();
+    if (!result.success) {
+      toast.warning('Changes saved, but the student job feed cache could not be refreshed automatically.');
+    }
+  } catch {
+    toast.warning('Changes saved, but the student job feed cache could not be refreshed automatically.');
+  }
+}
+
 export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps) {
   const router = useRouter();
-  const [form, setForm] = useState<JobFormState>(INITIAL_FORM);
+  const [jobList, setJobList] = useState<MsotJobWithApplicants[]>(jobs);
+  const [form, setForm] = useState<MsotJobFormInput>(INITIAL_FORM);
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MsotJobWithApplicants | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const totalApplicants = useMemo(
-    () => jobs.reduce((total, job) => total + job.applicants.length, 0),
-    [jobs],
-  );
+  const [pendingJobId, setPendingJobId] = useState<string | null>(null);
 
-  const updateField = <Key extends keyof JobFormState,>(key: Key, value: JobFormState[Key]): void => {
+  useEffect(() => {
+    setJobList(jobs);
+  }, [jobs]);
+
+  const summary = useMemo(() => summarizeMsotJobs(jobList), [jobList]);
+
+  const updateField = <Key extends keyof MsotJobFormInput,>(key: Key, value: MsotJobFormInput[Key]): void => {
     setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const resetForm = (): void => {
+    setEditingJobId(null);
+    setForm(INITIAL_FORM);
+  };
+
+  const startEdit = (job: MsotJobWithApplicants): void => {
+    setEditingJobId(job.id);
+    setForm(toFormState(job));
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (isSubmitting) return;
 
-    const title = form.title.trim();
-    const company = form.company.trim();
-    const location = form.location.trim();
-    const description = form.description.trim();
-    const applicationUrl = form.applicationUrl.trim();
-
-    if (!title || !company || !location || !description) {
-      toast.error('Title, company, location, and description are required.');
-      return;
-    }
-    if (!isHttpUrl(applicationUrl)) {
-      toast.error('Enter a valid HTTP or HTTPS application URL.');
-      return;
-    }
-    if (form.requiredSkills.length === 0) {
-      toast.error('Add at least one required skill.');
+    const validation = validateMsotJobInput(form);
+    if (!validation.valid || validation.error) {
+      toast.error(validation.error ?? 'Check the job form fields and try again.');
       return;
     }
 
+    const { normalized } = validation;
     setIsSubmitting(true);
     const now = new Date().toISOString();
-    const id = `msot-${crypto.randomUUID()}`;
+    const isRemote = /\bremote\b/i.test(normalized.location);
 
     try {
+      if (editingJobId) {
+        const { data, error } = await supabase
+          .from('discovered_jobs')
+          .update({
+            title: normalized.title,
+            company: normalized.company,
+            location: normalized.location,
+            url: normalized.applicationUrl,
+            description: normalized.description,
+            required_skills: normalized.requiredSkills,
+            is_remote: isRemote,
+            job_type: normalized.employmentType,
+            employment_type: normalized.employmentType,
+            publication_status: normalized.publicationStatus,
+            updated_at: now,
+          })
+          .eq('id', editingJobId)
+          .eq('is_msot_post', true)
+          .select('id');
+
+        if (error) throw error;
+        if (!Array.isArray(data) || data.length === 0) {
+          throw new Error('Job posting could not be updated. Check admin permissions or refresh the page.');
+        }
+
+        setJobList((current) => current.map((job) => (
+          job.id === editingJobId
+            ? {
+                ...job,
+                title: normalized.title,
+                company: normalized.company,
+                location: normalized.location,
+                url: normalized.applicationUrl,
+                description: normalized.description,
+                required_skills: normalized.requiredSkills,
+                is_remote: isRemote,
+                job_type: normalized.employmentType,
+                employment_type: normalized.employmentType,
+                publication_status: normalized.publicationStatus,
+              }
+            : job
+        )));
+        await refreshJobsCacheWithNotice();
+        resetForm();
+        toast.success('MSOT job updated.');
+        router.refresh();
+        return;
+      }
+
+      const id = `msot-${crypto.randomUUID()}`;
       const { error } = await supabase.from('discovered_jobs').insert({
         id,
-        title,
-        company,
-        location,
-        url: applicationUrl,
+        title: normalized.title,
+        company: normalized.company,
+        location: normalized.location,
+        url: normalized.applicationUrl,
         source: 'msot',
-        description,
-        required_skills: form.requiredSkills,
+        description: normalized.description,
+        required_skills: normalized.requiredSkills,
         matched_skills: [],
         relevance_score: 0,
         match_reason: 'Official opportunity published by the MSOT placement team.',
-        is_remote: /\bremote\b/i.test(location),
-        job_type: form.employmentType,
-        employment_type: form.employmentType,
-        publication_status: 'published',
+        is_remote: isRemote,
+        job_type: normalized.employmentType,
+        employment_type: normalized.employmentType,
+        publication_status: normalized.publicationStatus,
         is_msot_post: true,
         student_id: null,
         posted_at: now,
@@ -144,50 +232,178 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
       });
       if (error) throw error;
 
-      await revalidateJobsCache().catch(() => null);
-      setForm(INITIAL_FORM);
-      toast.success('MSOT job published to the student feed.');
+      const createdJob: MsotJobWithApplicants = {
+        id,
+        title: normalized.title,
+        company: normalized.company,
+        location: normalized.location,
+        url: normalized.applicationUrl,
+        source: 'msot',
+        description: normalized.description,
+        required_skills: normalized.requiredSkills,
+        matched_skills: [],
+        relevance_score: 0,
+        match_reason: 'Official opportunity published by the MSOT placement team.',
+        is_remote: isRemote,
+        job_type: normalized.employmentType,
+        employment_type: normalized.employmentType,
+        publication_status: normalized.publicationStatus,
+        is_msot_post: true,
+        posted_at: now,
+        applicants: [],
+      };
+      setJobList((current) => [createdJob, ...current]);
+      await refreshJobsCacheWithNotice();
+      resetForm();
+      toast.success(
+        normalized.publicationStatus === 'published'
+          ? 'MSOT job published to the student feed.'
+          : 'MSOT job saved as unpublished.',
+      );
       router.refresh();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Unable to publish the MSOT job.';
+      const message = error instanceof Error ? error.message : 'Unable to save the MSOT job.';
       toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const handleTogglePublish = async (job: MsotJobWithApplicants): Promise<void> => {
+    if (pendingJobId) return;
+    const nextStatus: DiscoveredJob['publication_status'] =
+      job.publication_status === 'published' ? 'unpublished' : 'published';
+    setPendingJobId(job.id);
+    try {
+      const { data, error } = await supabase
+        .from('discovered_jobs')
+        .update({
+          publication_status: nextStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', job.id)
+        .eq('is_msot_post', true)
+        .select('id');
+
+      if (error) throw error;
+      if (!Array.isArray(data) || data.length === 0) {
+        throw new Error('Publication status could not be updated. Check admin permissions or refresh the page.');
+      }
+
+      setJobList((current) => current.map((item) => (
+        item.id === job.id ? { ...item, publication_status: nextStatus } : item
+      )));
+      if (editingJobId === job.id) {
+        updateField('publicationStatus', nextStatus);
+      }
+      await refreshJobsCacheWithNotice();
+      toast.success(nextStatus === 'published' ? 'Job posting published.' : 'Job posting unpublished.');
+      router.refresh();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unable to update publication status.';
+      toast.error(message);
+    } finally {
+      setPendingJobId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (): Promise<void> => {
+    if (!deleteTarget || pendingJobId) return;
+    const targetId = deleteTarget.id;
+    setPendingJobId(targetId);
+    try {
+      const { data, error } = await supabase
+        .from('discovered_jobs')
+        .delete()
+        .eq('id', targetId)
+        .eq('is_msot_post', true)
+        .select('id');
+
+      if (error) throw error;
+      if (!Array.isArray(data) || data.length === 0) {
+        throw new Error('Job posting could not be deleted. Check admin permissions or refresh the page.');
+      }
+
+      setJobList((current) => current.filter((item) => item.id !== targetId));
+      if (editingJobId === targetId) resetForm();
+      setDeleteTarget(null);
+      await refreshJobsCacheWithNotice();
+      toast.success('Job posting deleted.');
+      router.refresh();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unable to delete the job posting.';
+      toast.error(message);
+    } finally {
+      setPendingJobId(null);
+    }
+  };
+
+  const isEditing = editingJobId !== null;
+
   return (
     <div className="space-y-6 pb-16">
-      <section className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40 p-6 sm:p-8">
+      <section className="rounded-2xl border border-stone-800 bg-stone-900 p-6 shadow-md shadow-black/40 sm:p-8">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
           <div>
             <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Official opportunities</p>
-            <h1 className="mt-2 font-[var(--font-display)] text-3xl font-bold tracking-tight text-stone-100 sm:text-4xl">MSOT job board</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-stone-400">Publish verified partner roles directly to eligible candidates.</p>
+            <h1 className="mt-2 font-[var(--font-display)] text-3xl font-bold tracking-tight text-stone-100 sm:text-4xl">
+              MSOT job board
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-stone-400">
+              Publish, edit, unpublish, or retire verified partner roles and track candidate applicants.
+            </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
-              <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Active posts</p>
-              <p className="mt-1 text-2xl font-bold text-stone-100">{jobs.length}</p>
+              <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Total</p>
+              <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.total}</p>
+            </div>
+            <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
+              <p className="font-mono text-xs uppercase tracking-wider text-emerald-400">Published</p>
+              <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.published}</p>
+            </div>
+            <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
+              <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Unpublished</p>
+              <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.unpublished}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
               <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Applicants</p>
-              <p className="mt-1 text-2xl font-bold text-stone-100">{totalApplicants}</p>
+              <p className="mt-1 text-2xl font-bold text-stone-100">{loadError ? '—' : summary.totalApplicants}</p>
             </div>
           </div>
         </div>
       </section>
 
       <section className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
-        <form onSubmit={(event) => void handleSubmit(event)} className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40 p-5 sm:p-7">
-          <div className="flex items-start gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-orange-500/20 bg-orange-500/10 text-orange-400">
-              <Plus className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div>
-              <h2 className="text-lg font-bold text-stone-100">Post an official role</h2>
-              <p className="mt-0.5 text-xs text-stone-400">Published immediately with MSOT priority.</p>
+        <form
+          onSubmit={(event) => void handleSubmit(event)}
+          className="rounded-2xl border border-stone-800 bg-stone-900 p-5 shadow-md shadow-black/40 sm:p-7"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-orange-500/20 bg-orange-500/10 text-orange-400">
+                {isEditing ? <Pencil className="h-5 w-5" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
+              </span>
+              <div>
+                <h2 className="text-lg font-bold text-stone-100">
+                  {isEditing ? 'Edit official role' : 'Post an official role'}
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-400">
+                  {isEditing ? 'Update role details and save changes to Supabase.' : 'Saved immediately with MSOT priority.'}
+                </p>
+              </div>
             </div>
+            {isEditing && (
+              <button
+                type="button"
+                onClick={resetForm}
+                disabled={isSubmitting}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-700 px-2.5 py-1.5 text-xs font-medium text-stone-300 transition hover:bg-stone-800 disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Cancel
+              </button>
+            )}
           </div>
 
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -228,14 +444,37 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
               <select
                 id="job-employment"
                 value={form.employmentType}
-                onChange={(event) => updateField('employmentType', event.target.value as DiscoveredJob['employment_type'])}
+                onChange={(event) => {
+                  if (isEmploymentType(event.target.value)) {
+                    updateField('employmentType', event.target.value);
+                  }
+                }}
                 disabled={isSubmitting}
                 className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900 px-3.5 text-sm text-stone-200 outline-none focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
               >
-                {Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {Object.entries(EMPLOYMENT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
               </select>
             </div>
             <div>
+              <Label htmlFor="job-status" className="text-xs font-medium text-stone-300">Publication status</Label>
+              <select
+                id="job-status"
+                value={form.publicationStatus}
+                onChange={(event) => {
+                  if (isPublicationStatus(event.target.value)) {
+                    updateField('publicationStatus', event.target.value);
+                  }
+                }}
+                disabled={isSubmitting}
+                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900 px-3.5 text-sm text-stone-200 outline-none focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+              >
+                <option value="published">Published</option>
+                <option value="unpublished">Unpublished</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
               <Label htmlFor="job-url" className="text-xs font-medium text-stone-300">Application URL</Label>
               <input
                 id="job-url"
@@ -250,7 +489,11 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
             <div className="sm:col-span-2">
               <Label className="text-xs font-medium text-stone-300">Required skills</Label>
               <div className="mt-1.5">
-                <SkillsCombobox value={form.requiredSkills} onChange={(skills) => updateField('requiredSkills', skills)} disabled={isSubmitting} />
+                <SkillsCombobox
+                  value={form.requiredSkills}
+                  onChange={(skills) => updateField('requiredSkills', skills)}
+                  disabled={isSubmitting}
+                />
               </div>
             </div>
             <div className="sm:col-span-2">
@@ -273,92 +516,195 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
             className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-red-700 active:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
-            {isSubmitting ? 'Publishing…' : 'Publish MSOT job'}
+            {isSubmitting
+              ? (isEditing ? 'Saving…' : 'Publishing…')
+              : (isEditing ? 'Save changes' : form.publicationStatus === 'published' ? 'Publish MSOT job' : 'Save unpublished job')}
           </button>
         </form>
 
-        <div className="min-w-0 rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40 p-5 sm:p-7">
+        <div className="min-w-0 rounded-2xl border border-stone-800 bg-stone-900 p-5 shadow-md shadow-black/40 sm:p-7">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Applicant activity</p>
-              <h2 className="mt-1 text-lg font-bold text-stone-100">Active official posts</h2>
+              <h2 className="mt-1 text-lg font-bold text-stone-100">Official job postings</h2>
             </div>
             <Users className="h-5 w-5 text-stone-400" aria-hidden="true" />
           </div>
 
           {loadError && (
-            <div className="mt-5 rounded-xl border border-red-900/50 bg-red-950/40 p-4 text-sm text-red-300" role="alert">{loadError}</div>
+            <div className="mt-5 rounded-xl border border-red-900/50 bg-red-950/40 p-4 text-sm text-red-300" role="alert">
+              {loadError}
+            </div>
           )}
-          {jobs.length === 0 ? (
+          {jobList.length === 0 ? (
             <div className="mt-6 rounded-xl border border-dashed border-stone-800 px-5 py-12 text-center">
               <BriefcaseBusiness className="mx-auto h-7 w-7 text-stone-500" aria-hidden="true" />
-              <p className="mt-3 text-sm font-medium text-stone-200">No active MSOT jobs</p>
+              <p className="mt-3 text-sm font-medium text-stone-200">No MSOT jobs yet</p>
               <p className="mt-1 text-xs text-stone-400">Publish the first official opportunity using the form.</p>
             </div>
           ) : (
             <div className="mt-6 overflow-x-auto">
-              <table className="w-full min-w-[600px] border-collapse text-left">
+              <table className="w-full min-w-[680px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-stone-800 font-mono text-xs uppercase tracking-wider text-stone-400">
                     <th className="px-3 pb-3 font-medium">Role</th>
                     <th className="px-3 pb-3 font-medium">Details</th>
                     <th className="px-3 pb-3 font-medium text-right">Applicants</th>
+                    <th className="px-3 pb-3 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {jobs.map((job) => (
-                    <tr key={job.id} className="border-b border-stone-800/80 align-top transition-colors hover:bg-stone-900/40">
-                      <td className="px-3 py-4">
-                        <div className="flex gap-2.5">
-                          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-stone-700 bg-stone-800 text-stone-300">
-                            <Building2 className="h-4 w-4" aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold text-stone-100">{job.title}</p>
-                            <p className="mt-0.5 text-xs text-stone-400">{job.company}</p>
-                            <Link href={job.url} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#D93829] hover:underline">
-                              Open posting <ArrowUpRight className="h-3 w-3" />
-                            </Link>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-4 text-xs text-stone-400">
-                        <p className="inline-flex items-center gap-1.5 text-stone-300"><MapPin className="h-3.5 w-3.5 text-stone-500" />{job.location || 'Unspecified'}</p>
-                        <p className="mt-1 inline-flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5 text-stone-500" />{formatDate(job.posted_at)}</p>
-                        <p className="mt-1.5 inline-block rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-stone-300">{EMPLOYMENT_LABELS[job.employment_type]}</p>
-                      </td>
-                      <td className="px-3 py-4 text-right">
-                        {job.applicants.length > 0 ? (
-                          <div className="inline-block text-left">
-                            <div className="mb-1 text-right font-mono text-xs font-semibold text-stone-200">
-                              {job.applicants.length}
+                  {jobList.map((job) => {
+                    const isRowPending = pendingJobId === job.id;
+                    const isPublished = job.publication_status === 'published';
+                    return (
+                      <tr key={job.id} className="border-b border-stone-800/80 align-top transition-colors hover:bg-stone-900/40">
+                        <td className="px-3 py-4">
+                          <div className="flex gap-2.5">
+                            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-stone-700 bg-stone-800 text-stone-300">
+                              <Building2 className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-semibold text-stone-100">{job.title}</p>
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${
+                                    isPublished
+                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                      : 'border-stone-700 bg-stone-900 text-stone-400'
+                                  }`}
+                                >
+                                  {job.publication_status}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-xs text-stone-400">{job.company}</p>
+                              <Link
+                                href={job.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#D93829] hover:underline"
+                              >
+                                Open posting <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                              </Link>
                             </div>
-                            <ul className="max-h-36 space-y-2 overflow-y-auto pr-1" aria-label={`Applicants for ${job.title}`}>
-                              {job.applicants.map((applicant) => (
-                                <li key={applicant.userId} className="flex items-center gap-2">
-                                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-semibold text-stone-200">
-                                    {initials(applicant.displayName)}
-                                  </span>
-                                  <span className="min-w-0">
-                                    <span className="block truncate text-xs font-medium text-stone-200">{applicant.displayName}</span>
-                                    <span className="block truncate text-xs text-stone-400">{applicant.email || formatDate(applicant.appliedAt)}</span>
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
                           </div>
-                        ) : (
-                          <span className="text-xs text-stone-500">0</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="px-3 py-4 text-xs text-stone-400">
+                          <p className="inline-flex items-center gap-1.5 text-stone-300">
+                            <MapPin className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+                            {job.location || 'Unspecified'}
+                          </p>
+                          <p className="mt-1 inline-flex items-center gap-1.5">
+                            <CalendarDays className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+                            {formatDate(job.posted_at)}
+                          </p>
+                          <p className="mt-1.5 inline-block rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-stone-300">
+                            {EMPLOYMENT_LABELS[job.employment_type]}
+                          </p>
+                        </td>
+                        <td className="px-3 py-4 text-right">
+                          {job.applicants.length > 0 ? (
+                            <div className="inline-block text-left">
+                              <div className="mb-1 text-right font-mono text-xs font-semibold text-stone-200">
+                                {job.applicants.length}
+                              </div>
+                              <ul className="max-h-36 space-y-2 overflow-y-auto pr-1" aria-label={`Applicants for ${job.title}`}>
+                                {job.applicants.map((applicant) => (
+                                  <li key={applicant.userId} className="flex items-center gap-2">
+                                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-semibold text-stone-200">
+                                      {initials(applicant.displayName)}
+                                    </span>
+                                    <span className="min-w-0">
+                                      <span className="block truncate text-xs font-medium text-stone-200">{applicant.displayName}</span>
+                                      <span className="block truncate text-xs text-stone-400">{applicant.email || formatDate(applicant.appliedAt)}</span>
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-stone-500">0</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleTogglePublish(job)}
+                              disabled={isRowPending || isSubmitting}
+                              aria-label={`${isPublished ? 'Unpublish' : 'Publish'} ${job.title}`}
+                              title={isPublished ? 'Unpublish' : 'Publish'}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-stone-700 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
+                            >
+                              {isRowPending ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              ) : isPublished ? (
+                                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(job)}
+                              disabled={isRowPending || isSubmitting}
+                              aria-label={`Edit ${job.title}`}
+                              title="Edit"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-stone-700 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(job)}
+                              disabled={isRowPending || isSubmitting}
+                              aria-label={`Delete ${job.title}`}
+                              title="Delete"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-stone-400 transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </div>
       </section>
+
+      <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent className="rounded-xl border border-stone-800 bg-stone-900 text-stone-200 shadow-lg shadow-black/50">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-stone-100">
+              Delete this job posting?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-stone-400">
+              {deleteTarget
+                ? `Permanently delete "${deleteTarget.title}" at ${deleteTarget.company}. This cannot be undone.`
+                : 'This action cannot be undone.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={pendingJobId !== null}
+              className="border-stone-700 bg-stone-950 text-stone-300 hover:bg-stone-800 hover:text-stone-100"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleConfirmDelete()}
+              disabled={pendingJobId !== null}
+              className="rounded-lg bg-[#D93829] text-xs font-semibold text-white hover:bg-[#C22F21]"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

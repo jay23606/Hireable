@@ -27,6 +27,7 @@ import type { FacultyVivaRecord, VivaTranscriptTurn } from '@/lib/admin-intervie
 interface AdminInterviewsWorkspaceProps {
   interviews: FacultyVivaRecord[];
   loadError: string | null;
+  overrideHistoryError?: string | null;
 }
 
 function formatDate(value: string): string {
@@ -70,7 +71,11 @@ function activeTranscriptIndex(transcript: VivaTranscriptTurn[], currentTime: nu
   return activeIndex;
 }
 
-export function AdminInterviewsWorkspace({ interviews, loadError }: AdminInterviewsWorkspaceProps) {
+export function AdminInterviewsWorkspace({
+  interviews,
+  loadError,
+  overrideHistoryError = null,
+}: AdminInterviewsWorkspaceProps) {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -149,13 +154,20 @@ export function AdminInterviewsWorkspace({ interviews, loadError }: AdminIntervi
       });
 
       if (!response.ok) {
-        // Fallback to RPC if direct API route returns an error
-        const { error } = await supabase.rpc('override_interview_score', {
-          p_interview_id: selected.id,
-          p_override_score: score,
-          p_reason: reason,
-        });
-        if (error) throw error;
+        if (response.status === 404) {
+          const { error } = await supabase.rpc('override_interview_score', {
+            p_interview_id: selected.id,
+            p_override_score: score,
+            p_reason: reason,
+          });
+          if (error) throw error;
+        } else {
+          const errorBody: unknown = await response.json().catch(() => null);
+          const apiMessage = typeof errorBody === 'object' && errorBody !== null && 'error' in errorBody
+            ? String((errorBody as Record<string, unknown>).error)
+            : 'Unable to save the score override.';
+          throw new Error(apiMessage);
+        }
       }
 
       toast.success('Score overridden and faculty audit logged.');
@@ -563,6 +575,37 @@ export function AdminInterviewsWorkspace({ interviews, loadError }: AdminIntervi
                         {isSaving ? 'Saving audit…' : 'Submit Override'}
                       </button>
                     </form>
+
+                    <div className="mt-5 border-t border-stone-800 pt-4">
+                      <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Override history</p>
+                      {overrideHistoryError ? (
+                        <p className="mt-2 rounded-lg border border-red-900/50 bg-red-950/40 p-3 text-xs text-red-300" role="alert">
+                          {overrideHistoryError}
+                        </p>
+                      ) : selected.overrideHistory.length === 0 ? (
+                        <p className="mt-2 text-xs text-stone-500">
+                          No score overrides recorded yet.
+                        </p>
+                      ) : (
+                        <ul className="mt-2.5 max-h-56 space-y-2 overflow-y-auto pr-1" aria-label="Score override history">
+                          {selected.overrideHistory.map((entry) => (
+                            <li
+                              key={entry.id}
+                              className="rounded-lg border border-stone-800 bg-stone-950/50 p-3 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-medium text-stone-200">{entry.facultyName}</span>
+                                <span className="font-mono font-semibold text-orange-400">
+                                  {Math.round(entry.previousScore)} → {Math.round(entry.overrideScore)}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[11px] text-stone-500">{formatDate(entry.createdAt)}</p>
+                              <p className="mt-1.5 leading-relaxed text-stone-300">{entry.reason}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                   </section>
 
                   <section className="rounded-xl border border-stone-800 bg-stone-900/60 p-5">

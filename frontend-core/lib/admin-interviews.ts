@@ -48,6 +48,17 @@ export interface VivaScoreOverride {
   overriddenAt: string;
 }
 
+export interface VivaScoreOverrideHistoryEntry {
+  id: string;
+  interviewId: string;
+  previousScore: number;
+  overrideScore: number;
+  reason: string;
+  facultyId: string;
+  facultyName: string;
+  createdAt: string;
+}
+
 export interface FacultyVivaRecord {
   id: string;
   studentId: string;
@@ -69,6 +80,7 @@ export interface FacultyVivaRecord {
   audioUrl: string | null;
   rubric: VivaRubricScore[];
   override: VivaScoreOverride | null;
+  overrideHistory: VivaScoreOverrideHistoryEntry[];
 }
 
 interface CandidateIdentity {
@@ -214,12 +226,58 @@ export function collectInterviewStudentIds(value: unknown): string[] {
   return Array.from(new Set(ids));
 }
 
+export function normalizeOverrideHistory(value: unknown): Map<string, VivaScoreOverrideHistoryEntry[]> {
+  const grouped = new Map<string, VivaScoreOverrideHistoryEntry[]>();
+  if (!Array.isArray(value)) return grouped;
+
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const id = readString(item.id);
+    const interviewId = readString(item.interview_id);
+    const previousScore = readNumber(item.previous_score);
+    const overrideScore = readNumber(item.override_score);
+    const reason = readString(item.reason);
+    const facultyId = readString(item.faculty_id);
+    const facultyName = readString(item.faculty_name) || 'MSOT Staff';
+    const createdAt = readString(item.created_at);
+    if (!id || !interviewId || previousScore === null || overrideScore === null || !reason) continue;
+
+    const entry: VivaScoreOverrideHistoryEntry = {
+      id,
+      interviewId,
+      previousScore: Math.min(100, Math.max(0, previousScore)),
+      overrideScore: Math.min(100, Math.max(0, overrideScore)),
+      reason,
+      facultyId,
+      facultyName,
+      createdAt,
+    };
+    const existing = grouped.get(interviewId);
+    if (existing) existing.push(entry);
+    else grouped.set(interviewId, [entry]);
+  }
+
+  Array.from(grouped.values()).forEach((entries) => {
+    entries.sort((first: VivaScoreOverrideHistoryEntry, second: VivaScoreOverrideHistoryEntry) => {
+      const firstTime = new Date(first.createdAt).getTime();
+      const secondTime = new Date(second.createdAt).getTime();
+      const safeFirst = Number.isFinite(firstTime) ? firstTime : 0;
+      const safeSecond = Number.isFinite(secondTime) ? secondTime : 0;
+      return safeSecond - safeFirst;
+    });
+  });
+
+  return grouped;
+}
+
 export function normalizeFacultyVivas(
   sessionsValue: unknown,
   profilesValue: unknown,
+  overridesValue?: unknown,
 ): FacultyVivaRecord[] {
   if (!Array.isArray(sessionsValue)) return [];
   const candidates = normalizeCandidates(profilesValue);
+  const overrideHistoryByInterview = normalizeOverrideHistory(overridesValue);
 
   return sessionsValue.flatMap((item): FacultyVivaRecord[] => {
     if (!isRecord(item)) return [];
@@ -308,6 +366,7 @@ export function normalizeFacultyVivas(
           || 'MSOT Staff',
         overriddenAt,
       } : null,
+      overrideHistory: overrideHistoryByInterview.get(id) ?? [],
     }];
   });
 }

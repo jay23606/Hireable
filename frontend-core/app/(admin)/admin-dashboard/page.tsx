@@ -1,52 +1,107 @@
-import Link from 'next/link';
-import { BriefcaseBusiness, Mic2, ArrowRight } from 'lucide-react';
+import { redirect } from 'next/navigation';
+import { AdminDashboardOverview } from '@/components/admin/AdminDashboardOverview';
+import { hasAdminRole } from '@/lib/admin-dashboard';
+import { DISCOVERED_JOB_COLUMNS, normalizeDiscoveredJobs } from '@/lib/discovered-jobs';
+import {
+  buildMsotJobApplicantView,
+  collectApplicationStudentIds,
+  type MsotJobWithApplicants,
+} from '@/lib/msot-jobs';
+import { createServerSessionClient } from '@/lib/supabase-session-server';
 
-export default function AdminDashboardPage() {
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+interface DashboardData {
+  jobs: MsotJobWithApplicants[];
+  jobsError: string | null;
+  applicantsError: string | null;
+}
+
+async function loadAdminDashboard(): Promise<DashboardData> {
+  const supabase = createServerSessionClient();
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) redirect('/auth?redirectTo=/admin-dashboard');
+
+  const { data: adminProfile, error: profileError } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', authData.user.id)
+    .maybeSingle();
+  const profileValue: unknown = adminProfile;
+  if (profileError || !hasAdminRole(profileValue)) redirect('/dashboard');
+
+  const { data: jobData, error: jobsError } = await supabase
+    .from('discovered_jobs')
+    .select(DISCOVERED_JOB_COLUMNS)
+    .eq('is_msot_post', true)
+    .order('posted_at', { ascending: false });
+
+  if (jobsError) {
+    return {
+      jobs: [],
+      jobsError: 'MSOT job summary could not be loaded.',
+      applicantsError: null,
+    };
+  }
+
+  const jobsValue: unknown = jobData;
+  const jobIds = normalizeDiscoveredJobs(jobsValue).map((job) => job.id);
+  if (jobIds.length === 0) {
+    return { jobs: [], jobsError: null, applicantsError: null };
+  }
+
+  const { data: applicationData, error: applicationsError } = await supabase
+    .from('application_tracker')
+    .select('student_id,job_id,status,applied_at,created_at')
+    .in('job_id', jobIds)
+    .order('applied_at', { ascending: false });
+
+  if (applicationsError) {
+    return {
+      jobs: buildMsotJobApplicantView(jobsValue, [], []),
+      jobsError: null,
+      applicantsError: 'Applicant counts could not be loaded.',
+    };
+  }
+
+  const applicationsValue: unknown = applicationData;
+  const studentIds = collectApplicationStudentIds(applicationsValue);
+  if (studentIds.length === 0) {
+    return {
+      jobs: buildMsotJobApplicantView(jobsValue, applicationsValue, []),
+      jobsError: null,
+      applicantsError: null,
+    };
+  }
+
+  const { data: profileData, error: applicantsError } = await supabase
+    .from('profiles')
+    .select('id,display_name,email')
+    .in('id', studentIds);
+
+  if (applicantsError) {
+    return {
+      jobs: buildMsotJobApplicantView(jobsValue, applicationsValue, []),
+      jobsError: null,
+      applicantsError: 'Applicant identities could not be loaded.',
+    };
+  }
+
+  return {
+    jobs: buildMsotJobApplicantView(jobsValue, applicationsValue, profileData as unknown),
+    jobsError: null,
+    applicantsError: null,
+  };
+}
+
+export default async function AdminDashboardPage() {
+  const { jobs, jobsError, applicantsError } = await loadAdminDashboard();
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40 p-6 sm:p-8">
-        <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Staff workspace</p>
-        <h1 className="mt-2 font-[var(--font-display)] text-3xl font-bold tracking-tight text-stone-100 sm:text-4xl">
-          MSOT command center
-        </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-stone-400">
-          Manage official placement opportunities and faculty-led viva reviews from one protected workspace.
-        </p>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2">
-        <Link
-          href="/admin-jobs"
-          className="group rounded-xl border border-stone-800 hover:border-orange-500/50 bg-stone-900 shadow-md shadow-black/40 transition-all p-5"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-orange-500/20 bg-orange-500/10 text-orange-400">
-              <BriefcaseBusiness className="h-5 w-5" />
-            </div>
-            <ArrowRight className="h-4 w-4 text-stone-500 transition-transform group-hover:translate-x-1 group-hover:text-orange-400" />
-          </div>
-          <h2 className="mt-4 text-base font-semibold text-stone-100 transition-colors group-hover:text-orange-400">Job board</h2>
-          <p className="mt-1 text-xs text-stone-400">
-            Publish verified partner roles directly to eligible students and track application activity.
-          </p>
-        </Link>
-
-        <Link
-          href="/admin-interviews"
-          className="group rounded-xl border border-stone-800 hover:border-orange-500/50 bg-stone-900 shadow-md shadow-black/40 transition-all p-5"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-orange-500/20 bg-orange-500/10 text-orange-400">
-              <Mic2 className="h-5 w-5" />
-            </div>
-            <ArrowRight className="h-4 w-4 text-stone-500 transition-transform group-hover:translate-x-1 group-hover:text-orange-400" />
-          </div>
-          <h2 className="mt-4 text-base font-semibold text-stone-100 transition-colors group-hover:text-orange-400">Viva reviews</h2>
-          <p className="mt-1 text-xs text-stone-400">
-            Audit mock interviews, review timestamped audio transcripts, and submit faculty overrides.
-          </p>
-        </Link>
-      </section>
-    </div>
+    <AdminDashboardOverview
+      jobs={jobs}
+      jobsError={jobsError}
+      applicantsError={applicantsError}
+    />
   );
 }

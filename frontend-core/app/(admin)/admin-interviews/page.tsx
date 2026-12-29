@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { AdminInterviewsWorkspace } from '@/components/admin/AdminInterviewsWorkspace';
+import { hasAdminRole } from '@/lib/admin-dashboard';
 import {
   normalizeFacultyVivas,
   type FacultyVivaRecord,
@@ -13,12 +14,7 @@ export const revalidate = 0;
 interface FacultyVivaData {
   interviews: FacultyVivaRecord[];
   error: string | null;
-}
-
-function hasAdminRole(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const profile = value as Record<string, unknown>;
-  return profile.role === 'admin';
+  overrideHistoryError: string | null;
 }
 
 async function loadFacultyVivas(): Promise<FacultyVivaData> {
@@ -55,12 +51,17 @@ async function loadFacultyVivas(): Promise<FacultyVivaData> {
 
     if (sessionError) {
       console.error('Admin Viva Fetch Error:', sessionError);
-      return { interviews: [], error: null };
+      return {
+        interviews: [],
+        error: 'Completed viva sessions could not be loaded.',
+        overrideHistoryError: null,
+      };
     }
 
+    const sessionRows = Array.isArray(completedVivas) ? completedVivas : [];
     const studentIds = Array.from(
       new Set(
-        (completedVivas || []).flatMap((item: Record<string, unknown>) => {
+        sessionRows.flatMap((item: Record<string, unknown>) => {
           const id = typeof item.student_id === 'string'
             ? item.student_id
             : typeof item.user_id === 'string'
@@ -70,6 +71,9 @@ async function loadFacultyVivas(): Promise<FacultyVivaData> {
         }),
       ),
     );
+    const interviewIds = sessionRows.flatMap((item: Record<string, unknown>) => (
+      typeof item.id === 'string' && item.id.trim() ? [item.id.trim()] : []
+    ));
 
     let candidateProfiles: unknown[] = [];
     if (studentIds.length > 0) {
@@ -80,20 +84,45 @@ async function loadFacultyVivas(): Promise<FacultyVivaData> {
       if (profilesData) candidateProfiles = profilesData;
     }
 
+    let overrideRows: unknown[] = [];
+    let overrideHistoryError: string | null = null;
+    if (interviewIds.length > 0) {
+      const { data: overridesData, error: overridesError } = await supabaseAdmin
+        .from('interview_score_overrides')
+        .select('id, interview_id, previous_score, override_score, reason, faculty_id, faculty_name, created_at')
+        .in('interview_id', interviewIds)
+        .order('created_at', { ascending: false });
+
+      if (overridesError) {
+        console.error('Admin Viva Override History Error:', overridesError);
+        overrideHistoryError = 'Score override history could not be loaded.';
+      } else if (overridesData) {
+        overrideRows = overridesData;
+      }
+    }
+
     return {
-      interviews: normalizeFacultyVivas(completedVivas, candidateProfiles),
+      interviews: normalizeFacultyVivas(completedVivas, candidateProfiles, overrideRows),
       error: null,
+      overrideHistoryError,
     };
   } catch (err) {
     console.error('Admin Viva Fetch Error:', err);
     return {
       interviews: [],
-      error: null,
+      error: 'Completed viva sessions could not be loaded.',
+      overrideHistoryError: null,
     };
   }
 }
 
 export default async function AdminInterviewsPage() {
-  const { interviews, error } = await loadFacultyVivas();
-  return <AdminInterviewsWorkspace interviews={interviews} loadError={error} />;
+  const { interviews, error, overrideHistoryError } = await loadFacultyVivas();
+  return (
+    <AdminInterviewsWorkspace
+      interviews={interviews}
+      loadError={error}
+      overrideHistoryError={overrideHistoryError}
+    />
+  );
 }

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { AdminJobsWorkspace } from '@/components/admin/AdminJobsWorkspace';
+import { hasAdminRole } from '@/lib/admin-dashboard';
 import { DISCOVERED_JOB_COLUMNS, normalizeDiscoveredJobs } from '@/lib/discovered-jobs';
 import {
   buildMsotJobApplicantView,
@@ -14,12 +15,6 @@ export const revalidate = 0;
 interface AdminJobData {
   jobs: MsotJobWithApplicants[];
   error: string | null;
-}
-
-function hasAdminRole(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const profile = value as Record<string, unknown>;
-  return profile.role === 'admin';
 }
 
 async function loadAdminJobs(): Promise<AdminJobData> {
@@ -39,10 +34,9 @@ async function loadAdminJobs(): Promise<AdminJobData> {
     .from('discovered_jobs')
     .select(DISCOVERED_JOB_COLUMNS)
     .eq('is_msot_post', true)
-    .eq('publication_status', 'published')
     .order('posted_at', { ascending: false });
 
-  if (jobsError) return { jobs: [], error: 'Active MSOT jobs could not be loaded.' };
+  if (jobsError) return { jobs: [], error: 'MSOT jobs could not be loaded.' };
   const jobsValue: unknown = jobData;
   const jobIds = normalizeDiscoveredJobs(jobsValue).map((job) => job.id);
   if (jobIds.length === 0) return { jobs: [], error: null };
