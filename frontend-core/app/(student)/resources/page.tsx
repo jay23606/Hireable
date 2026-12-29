@@ -94,7 +94,7 @@ export default function ResourcesPage() {
                     href={project.repositoryUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-1 inline-flex items-center text-xs font-medium text-[#D93829] hover:underline"
+                    className="mt-1 inline-flex items-center text-xs font-medium text-red-400 hover:underline"
                   >
                     Repository<ExternalLink className="ml-1 h-3 w-3" />
                   </a>
@@ -106,7 +106,7 @@ export default function ResourcesPage() {
 
         <section className="rounded-2xl border border-stone-800 bg-[#28201E] p-6 text-stone-200">
           <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-[#D93829]" />
+            <FileText className="h-4 w-4 text-red-400" />
             <h2 className="text-base font-semibold text-stone-100">Private documents</h2>
           </div>
           <p className="mt-1 text-xs text-stone-400">Only private storage paths are saved to your profile.</p>

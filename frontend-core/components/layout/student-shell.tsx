@@ -75,7 +75,7 @@ export function StudentShell({ children }: { children: React.ReactNode }) {
           <Button
             variant="ghost"
             className={cn(
-              'text-stone-400 hover:bg-stone-800 hover:text-[#D93829]',
+              'text-stone-400 hover:bg-stone-800 hover:text-red-400',
               collapsed ? 'w-full px-0' : 'w-full justify-start'
             )}
             onClick={() => void handleSignOut()}

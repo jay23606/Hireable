@@ -15,7 +15,7 @@ export function LinkedInPdfTooltip() {
         className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-400 transition-colors hover:text-stone-200"
         aria-label="How to get LinkedIn PDF"
       >
-        <HelpCircle className="h-3.5 w-3.5 text-[#D93829]" />
+        <HelpCircle className="h-3.5 w-3.5 text-red-400" />
         <span>How to export LinkedIn PDF?</span>
       </button>
 
@@ -43,7 +43,7 @@ export function LinkedInPdfTooltip() {
 
             <div className="mt-3 space-y-2.5 text-xs text-stone-300">
               <div className="flex items-start gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-[#D93829]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-red-400">
                   1
                 </span>
                 <p>
@@ -52,7 +52,7 @@ export function LinkedInPdfTooltip() {
               </div>
 
               <div className="flex items-start gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-[#D93829]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-red-400">
                   2
                 </span>
                 <p>
@@ -63,7 +63,7 @@ export function LinkedInPdfTooltip() {
               </div>
 
               <div className="flex items-start gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-[#D93829]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-red-400">
                   3
                 </span>
                 <p>
@@ -73,7 +73,7 @@ export function LinkedInPdfTooltip() {
               </div>
 
               <div className="flex items-start gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-[#D93829]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-stone-700 bg-stone-800 font-mono text-xs font-bold text-red-400">
                   4
                 </span>
                 <p>Drag and drop that downloaded PDF file directly into this dropzone.</p>
@@ -85,7 +85,7 @@ export function LinkedInPdfTooltip() {
               <div className="flex items-center justify-between text-xs text-stone-400">
                 <span>Profile header</span>
                 <span className="flex items-center gap-1 rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-stone-200">
-                  <Download className="h-2.5 w-2.5 text-[#D93829]" /> Save to PDF
+                  <Download className="h-2.5 w-2.5 text-red-400" /> Save to PDF
                 </span>
               </div>
             </div>

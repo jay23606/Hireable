@@ -214,9 +214,9 @@ export default function DashboardHomePage() {
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   ) : !user ? (
-                    <p className="mt-1 text-center text-xs text-stone-500">Preview mode · Score calculated on evidence</p>
+                    <p className="mt-1 text-center text-xs text-stone-400">Preview mode · Score calculated on evidence</p>
                   ) : (
-                    <p className="mt-1 text-center text-xs text-stone-500">{formatUpdatedAt(visibleReadiness?.updatedAt ?? review?.updatedAt)}</p>
+                    <p className="mt-1 text-center text-xs text-stone-400">{formatUpdatedAt(visibleReadiness?.updatedAt ?? review?.updatedAt)}</p>
                   )}
                 </>
               )}
@@ -237,23 +237,23 @@ export default function DashboardHomePage() {
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="rounded-xl border border-stone-800 bg-stone-950 p-3.5 text-center">
-              <span className="text-xs text-stone-500">Total applications</span>
+              <span className="text-xs text-stone-400">Total applications</span>
               <p className="mt-1 text-xl font-bold text-stone-100">{appCounts.total}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-950 p-3.5 text-center">
-              <span className="text-xs text-stone-500">In review</span>
+              <span className="text-xs text-stone-400">In review</span>
               <p className="mt-1 text-xl font-bold text-stone-300">{appCounts.applied}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-950 p-3.5 text-center">
-              <span className="text-xs text-stone-500">Shortlisted</span>
+              <span className="text-xs text-stone-400">Shortlisted</span>
               <p className="mt-1 text-xl font-bold text-stone-300">{appCounts.shortlisted}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-950 p-3.5 text-center">
-              <span className="text-xs text-stone-500">Interviews</span>
+              <span className="text-xs text-stone-400">Interviews</span>
               <p className="mt-1 text-xl font-bold text-stone-300">{appCounts.interviewing}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-950 p-3.5 text-center">
-              <span className="text-xs text-stone-500">Offers received</span>
+              <span className="text-xs text-stone-400">Offers received</span>
               <p className="mt-1 text-xl font-bold text-red-500">{appCounts.offer}</p>
             </div>
           </div>
@@ -266,7 +266,7 @@ export default function DashboardHomePage() {
               <p className="text-xs font-semibold text-stone-400">Mock interview practice</p>
               <h2 id="interview-hub-heading" className="mt-1 text-xl font-bold text-stone-100">Two-round interview practice</h2>
             </div>
-            <p className="text-xs text-stone-500">Interview questions and code exercises</p>
+            <p className="text-xs text-stone-400">Interview questions and code exercises</p>
           </div>
 
           <div className="grid gap-5 md:grid-cols-2">
@@ -277,7 +277,7 @@ export default function DashboardHomePage() {
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-stone-800 bg-stone-800 px-3 py-1 text-xs font-bold text-stone-300">
                     <Mic2 className="h-3.5 w-3.5" /> Round 1: Technical Viva
                   </span>
-                  <span className="text-xs text-stone-500">15–20 minutes</span>
+                  <span className="text-xs text-stone-400">15–20 minutes</span>
                 </div>
                 <h3 className="mt-4 text-lg font-bold text-stone-100">Technical conversation</h3>
                 <p className="mt-2 text-xs leading-relaxed text-stone-400">
@@ -311,7 +311,7 @@ export default function DashboardHomePage() {
                       <Lock className="h-3.5 w-3.5" /> Round 2: Locked (Complete Round 1 First)
                     </span>
                   )}
-                  <span className="text-xs text-stone-500">{isRound1Done ? 'Interactive editor' : 'Prerequisite: Round 1'}</span>
+                  <span className="text-xs text-stone-400">{isRound1Done ? 'Interactive editor' : 'Prerequisite: Round 1'}</span>
                 </div>
                 <h3 className="mt-4 text-lg font-bold text-stone-100">Coding exercise</h3>
                 <p className="mt-2 text-xs leading-relaxed text-stone-400">
@@ -350,11 +350,11 @@ export default function DashboardHomePage() {
               <div className="flex items-center gap-3">
                 <Link
                   href={user ? '/dashboard/review-details' : '/auth?redirectTo=%2Fdashboard%2Freview-details'}
-                  className="text-xs text-[#D93829] hover:underline font-medium"
+                  className="text-xs text-red-400 hover:underline font-medium"
                 >
                   View Granular Diagnostic &rarr;
                 </Link>
-                <span className="text-xs text-stone-500">Six evaluation pillars &middot; 100 total points</span>
+                <span className="text-xs text-stone-400">Six evaluation pillars &middot; 100 total points</span>
               </div>
             </div>
             <div className="mt-6 grid gap-x-8 gap-y-5 md:grid-cols-2">
@@ -391,15 +391,15 @@ export default function DashboardHomePage() {
                   {nextBestActions.slice(0, 3).map((action, index) => (
                     <li key={action.category}>
                       <Link href={action.href} className="group flex gap-3 rounded-xl border border-stone-800 bg-stone-950 p-3.5 transition hover:border-[#D93829]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D93829]">
-                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#D93829]/15 text-xs font-bold text-[#D93829]">{index + 1}</span>
-                        <span className="min-w-0 flex-1"><span className="flex items-start justify-between gap-3"><span className="text-sm font-medium text-stone-200">{action.title}</span><span className="shrink-0 text-xs text-[#D93829]">{action.score}/100</span></span><span className="mt-1 block text-xs leading-relaxed text-stone-500">{action.description}</span></span>
-                        <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-stone-600 transition-transform group-hover:translate-x-1 group-hover:text-[#D93829]" aria-hidden="true" />
+                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#D93829]/15 text-xs font-bold text-red-400">{index + 1}</span>
+                        <span className="min-w-0 flex-1"><span className="flex items-start justify-between gap-3"><span className="text-sm font-medium text-stone-200">{action.title}</span><span className="shrink-0 text-xs text-red-400">{action.score}/100</span></span><span className="mt-1 block text-xs leading-relaxed text-stone-400">{action.description}</span></span>
+                        <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-stone-400 transition-transform group-hover:translate-x-1 group-hover:text-red-400" aria-hidden="true" />
                       </Link>
                     </li>
                   ))}
                 </ol>
               ) : (
-                <div className="mt-5 rounded-xl border border-dashed border-stone-800 p-5 text-sm leading-relaxed text-stone-500">Actions will appear after the readiness engine completes its first evidence review.</div>
+                <div className="mt-5 rounded-xl border border-dashed border-stone-800 p-5 text-sm leading-relaxed text-stone-400">Actions will appear after the readiness engine completes its first evidence review.</div>
               )}
             </div>
             <div className="mt-5 pt-4 border-t border-stone-800/80">
@@ -408,7 +408,7 @@ export default function DashboardHomePage() {
                 className="group flex w-full items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-4 py-2.5 text-xs font-semibold text-stone-300 transition hover:border-[#D93829]/60 hover:bg-stone-950 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D93829]"
               >
                 <span>See detailed action plan</span>
-                <span className="flex items-center gap-1 font-bold text-[#D93829] transition-transform group-hover:translate-x-1">
+                <span className="flex items-center gap-1 font-bold text-red-400 transition-transform group-hover:translate-x-1">
                   &rarr;
                 </span>
               </Link>
@@ -423,8 +423,8 @@ export default function DashboardHomePage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {QUICK_LINKS.map(({ href, label, description, icon: Icon }) => (
               <Link key={href} href={!user && href !== '/dashboard/jobs' ? `/auth?redirectTo=${encodeURIComponent(href)}` : href} className="group rounded-2xl border border-stone-800 bg-stone-900 p-5 transition hover:border-red-600/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600">
-                <div className="flex items-center justify-between"><span className="grid h-10 w-10 place-items-center rounded-xl bg-stone-800 text-red-500"><Icon className="h-5 w-5" aria-hidden="true" /></span><ArrowRight className="h-4 w-4 text-stone-600 transition-transform group-hover:translate-x-1 group-hover:text-red-500" aria-hidden="true" /></div>
-                <h3 className="mt-4 font-semibold text-stone-200">{label}</h3><p className="mt-1 text-xs text-stone-500">{description}</p>
+                <div className="flex items-center justify-between"><span className="grid h-10 w-10 place-items-center rounded-xl bg-stone-800 text-red-500"><Icon className="h-5 w-5" aria-hidden="true" /></span><ArrowRight className="h-4 w-4 text-stone-400 transition-transform group-hover:translate-x-1 group-hover:text-red-500" aria-hidden="true" /></div>
+                <h3 className="mt-4 font-semibold text-stone-200">{label}</h3><p className="mt-1 text-xs text-stone-400">{description}</p>
               </Link>
             ))}
           </div>
@@ -452,5 +452,5 @@ function AnalysisStatus({ status, error, isAnalyzing, onRetry }: AnalysisStatusP
   }
   if (status === 'processing' || isAnalyzing) return <p className="mt-6 inline-flex items-center gap-2 rounded-full border border-red-600/30 bg-red-600/10 px-3.5 py-2 text-xs text-red-200" role="status"><Loader2 className="h-3.5 w-3.5 animate-spin" />Reviewing evidence without blocking your workspace</p>;
   if (status === 'completed') return <p className="mt-6 inline-flex items-center gap-2 rounded-full border border-stone-700 bg-stone-800 px-3.5 py-2 text-xs text-stone-300" role="status"><span className="h-2 w-2 rounded-full bg-red-600" />Latest review complete</p>;
-  return <p className="mt-6 inline-flex items-center gap-2 rounded-full border border-stone-800 bg-stone-950 px-3.5 py-2 text-xs text-stone-500" role="status"><span className="h-2 w-2 rounded-full bg-stone-600" />Preparing your first evidence review</p>;
+  return <p className="mt-6 inline-flex items-center gap-2 rounded-full border border-stone-800 bg-stone-950 px-3.5 py-2 text-xs text-stone-400" role="status"><span className="h-2 w-2 rounded-full bg-stone-600" />Preparing your first evidence review</p>;
 }

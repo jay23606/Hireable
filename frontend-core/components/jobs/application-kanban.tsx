@@ -124,8 +124,8 @@ function Column({
           <ApplicationCard key={application.id} application={application} onMove={onMove} />
         ))}
         {safeApps.length === 0 && (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-stone-800/80 bg-stone-900/20 py-8 px-3 text-center text-[11px] text-stone-500 transition-colors">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-stone-500">Empty stage</span>
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-stone-800/80 bg-stone-900/20 py-8 px-3 text-center text-[11px] text-stone-400 transition-colors">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400">Empty stage</span>
             <p className="mt-1 text-stone-400">Drop applications here</p>
           </div>
         )}
@@ -185,7 +185,7 @@ function ApplicationCard({
       <div className="flex items-start gap-2">
         <button
           type="button"
-          className="mt-0.5 cursor-grab touch-none text-stone-500 hover:text-stone-300 active:cursor-grabbing"
+          className="mt-0.5 cursor-grab touch-none text-stone-400 hover:text-stone-300 active:cursor-grabbing"
           aria-label={`Drag ${application.jobTitle}`}
           {...listeners}
           {...attributes}
@@ -202,11 +202,11 @@ function ApplicationCard({
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-stone-800/80 pt-2 text-[11px]">
         {formattedApplied ? (
           <span className="inline-flex items-center gap-1 text-stone-400">
-            <Calendar className="h-3 w-3 text-stone-500" />
+            <Calendar className="h-3 w-3 text-stone-400" />
             <span>Applied: {formattedApplied}</span>
           </span>
         ) : (
-          <span className="text-stone-600">Date unrecorded</span>
+          <span className="text-stone-400">Date unrecorded</span>
         )}
 
         {application.jobPostingUrl && (
@@ -214,7 +214,7 @@ function ApplicationCard({
             href={application.jobPostingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[#D93829] hover:underline"
+            className="inline-flex items-center gap-1 text-red-400 hover:underline"
           >
             <span>Job Link</span>
             <ExternalLink className="h-3 w-3" />

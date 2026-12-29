@@ -42,7 +42,7 @@ function TranscriptList({ transcripts }: { transcripts: LiveKitTranscriptEntry[]
   return (
     <div className="mt-6 h-[calc(100vh-7rem)] space-y-3 overflow-y-auto pr-2" aria-live="polite">
       {transcripts.length === 0 && (
-        <p className="text-xs text-stone-500">Transcript entries will appear as the conversation begins.</p>
+        <p className="text-xs text-stone-400">Transcript entries will appear as the conversation begins.</p>
       )}
       {transcripts.map((entry) => (
         <div
@@ -53,7 +53,7 @@ function TranscriptList({ transcripts }: { transcripts: LiveKitTranscriptEntry[]
               : 'mr-8 border border-stone-800 bg-stone-900/80 text-stone-300'
           }`}
         >
-          <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-stone-500">
+          <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-stone-400">
             {entry.speaker === 'student' ? 'You' : 'Interviewer'}
           </p>
           <p>{entry.text}</p>

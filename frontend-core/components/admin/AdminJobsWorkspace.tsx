@@ -415,7 +415,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                 onChange={(event) => updateField('title', event.target.value)}
                 disabled={isSubmitting}
                 placeholder="Graduate Software Engineer"
-                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 text-sm text-stone-200 outline-none placeholder:text-stone-500 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 text-sm text-stone-200 outline-none placeholder:text-stone-400 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
               />
             </div>
             <div>
@@ -436,7 +436,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                 onChange={(event) => updateField('location', event.target.value)}
                 disabled={isSubmitting}
                 placeholder="Remote · India"
-                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 text-sm text-stone-200 outline-none placeholder:text-stone-500 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 text-sm text-stone-200 outline-none placeholder:text-stone-400 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
               />
             </div>
             <div>
@@ -483,7 +483,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                 onChange={(event) => updateField('applicationUrl', event.target.value)}
                 disabled={isSubmitting}
                 placeholder="https://partner.example/jobs/123"
-                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 text-sm text-stone-200 outline-none placeholder:text-stone-500 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+                className="mt-1.5 h-11 w-full rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 text-sm text-stone-200 outline-none placeholder:text-stone-400 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
               />
             </div>
             <div className="sm:col-span-2">
@@ -505,7 +505,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                 disabled={isSubmitting}
                 rows={5}
                 placeholder="Role summary, responsibilities, and candidate expectations…"
-                className="mt-1.5 w-full resize-y rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 py-2.5 text-sm leading-relaxed text-stone-200 outline-none placeholder:text-stone-500 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+                className="mt-1.5 w-full resize-y rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 py-2.5 text-sm leading-relaxed text-stone-200 outline-none placeholder:text-stone-400 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
               />
             </div>
           </div>
@@ -538,7 +538,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
           )}
           {jobList.length === 0 ? (
             <div className="mt-6 rounded-xl border border-dashed border-stone-800 px-5 py-12 text-center">
-              <BriefcaseBusiness className="mx-auto h-7 w-7 text-stone-500" aria-hidden="true" />
+              <BriefcaseBusiness className="mx-auto h-7 w-7 text-stone-400" aria-hidden="true" />
               <p className="mt-3 text-sm font-medium text-stone-200">No MSOT jobs yet</p>
               <p className="mt-1 text-xs text-stone-400">Publish the first official opportunity using the form.</p>
             </div>
@@ -582,7 +582,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                                 href={job.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#D93829] hover:underline"
+                                className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-red-400 hover:underline"
                               >
                                 Open posting <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                               </Link>
@@ -591,11 +591,11 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                         </td>
                         <td className="px-3 py-4 text-xs text-stone-400">
                           <p className="inline-flex items-center gap-1.5 text-stone-300">
-                            <MapPin className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+                            <MapPin className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
                             {job.location || 'Unspecified'}
                           </p>
                           <p className="mt-1 inline-flex items-center gap-1.5">
-                            <CalendarDays className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+                            <CalendarDays className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
                             {formatDate(job.posted_at)}
                           </p>
                           <p className="mt-1.5 inline-block rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-stone-300">
@@ -623,7 +623,7 @@ export function AdminJobsWorkspace({ jobs, loadError }: AdminJobsWorkspaceProps)
                               </ul>
                             </div>
                           ) : (
-                            <span className="text-xs text-stone-500">0</span>
+                            <span className="text-xs text-stone-400">0</span>
                           )}
                         </td>
                         <td className="px-3 py-4 text-right">

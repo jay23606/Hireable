@@ -228,8 +228,8 @@ export function CurvyRoadmapTimeline({ nodes = buildDashboardRoadmap(null) }: Cu
                       <h3 className="mt-1 font-display text-xl font-bold text-stone-100 sm:text-2xl">{node.title}</h3>
                     </div>
                     <div className="shrink-0 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-right">
-                      <p className="text-lg font-bold text-stone-100">{formatPoints(node.weightedPoints)} <span className="text-xs text-stone-500">/ {node.maxPoints}</span></p>
-                      <p className="text-xs text-stone-500">Weighted points</p>
+                      <p className="text-lg font-bold text-stone-100">{formatPoints(node.weightedPoints)} <span className="text-xs text-stone-400">/ {node.maxPoints}</span></p>
+                      <p className="text-xs text-stone-400">Weighted points</p>
                     </div>
                   </div>
 
@@ -269,7 +269,7 @@ export function CurvyRoadmapTimeline({ nodes = buildDashboardRoadmap(null) }: Cu
                       }`} />
                       {node.status}
                     </span>
-                    <Link href={node.actionHref} className="group inline-flex items-center gap-1.5 text-xs font-bold text-stone-200 hover:text-[#D93829] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600">
+                    <Link href={node.actionHref} className="group inline-flex items-center gap-1.5 text-xs font-bold text-stone-200 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600">
                       {node.actionLabel}<ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
                     </Link>
                   </footer>

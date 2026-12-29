@@ -106,7 +106,7 @@ export default function TrackerPage() {
   if (!isHydrated) {
     return (
       <div className="grid min-h-64 place-items-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[#D93829]" />
+        <Loader2 className="h-6 w-6 animate-spin text-red-400" />
       </div>
     );
   }
@@ -206,7 +206,7 @@ export default function TrackerPage() {
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-stone-300">
-                    Company Name <span className="text-[#D93829]">*</span>
+                    Company Name <span className="text-red-400">*</span>
                   </label>
                   <input
                     type="text"
@@ -220,7 +220,7 @@ export default function TrackerPage() {
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-stone-300">
-                    Job Title <span className="text-[#D93829]">*</span>
+                    Job Title <span className="text-red-400">*</span>
                   </label>
                   <input
                     type="text"
@@ -300,7 +300,7 @@ export default function TrackerPage() {
                   onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
                   placeholder="Referral contacts, compensation expectations, interview notes..."
                   rows={3}
-                  className="w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-2.5 text-xs text-stone-100 placeholder:text-stone-600 focus:border-[#D93829] focus:outline-none"
+                  className="w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-2.5 text-xs text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none"
                 />
               </div>
 

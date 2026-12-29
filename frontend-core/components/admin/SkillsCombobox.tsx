@@ -77,7 +77,7 @@ export function SkillsCombobox({ value, onChange, disabled = false }: SkillsComb
       )}>
         {value.map((skill) => (
           <span key={normalizeSkill(skill)} className="inline-flex items-center gap-1.5 rounded-md border border-stone-700 bg-stone-800 px-2 py-0.5 text-xs font-medium text-stone-200">
-            <Check className="h-3 w-3 text-[#D93829]" aria-hidden="true" />
+            <Check className="h-3 w-3 text-red-400" aria-hidden="true" />
             {skill}
             <button
               type="button"
@@ -91,7 +91,7 @@ export function SkillsCombobox({ value, onChange, disabled = false }: SkillsComb
           </span>
         ))}
         <div className="relative min-w-36 flex-1">
-          <Search className="pointer-events-none absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" aria-hidden="true" />
+          <Search className="pointer-events-none absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -116,14 +116,14 @@ export function SkillsCombobox({ value, onChange, disabled = false }: SkillsComb
             }}
             disabled={disabled}
             placeholder={value.length > 0 ? 'Add another skill…' : 'Search or add required skills…'}
-            className="h-7 w-full bg-transparent pl-5 pr-6 text-sm text-stone-200 outline-none placeholder:text-stone-500"
+            className="h-7 w-full bg-transparent pl-5 pr-6 text-sm text-stone-200 outline-none placeholder:text-stone-400"
           />
           <button
             type="button"
             onClick={() => setOpen((current) => !current)}
             disabled={disabled}
             aria-label="Toggle skill suggestions"
-            className="absolute right-0 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300"
+            className="absolute right-0 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-300"
           >
             <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-180')} aria-hidden="true" />
           </button>
@@ -140,7 +140,7 @@ export function SkillsCombobox({ value, onChange, disabled = false }: SkillsComb
               onClick={() => addSkill(trimmedQuery)}
               className="mb-1 flex w-full items-center gap-2 rounded-lg border border-stone-700 bg-stone-800/80 px-2.5 py-2 text-left text-xs font-medium text-stone-200 transition hover:bg-stone-700/80"
             >
-              <Plus className="h-3.5 w-3.5 text-[#D93829]" aria-hidden="true" /> Add “{trimmedQuery}”
+              <Plus className="h-3.5 w-3.5 text-red-400" aria-hidden="true" /> Add “{trimmedQuery}”
             </button>
           )}
           {suggestions.map((skill) => (
@@ -152,7 +152,7 @@ export function SkillsCombobox({ value, onChange, disabled = false }: SkillsComb
               onClick={() => addSkill(skill)}
               className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-stone-300 transition hover:bg-stone-800 hover:text-stone-100"
             >
-              {skill}<Plus className="h-3 w-3 text-stone-500" aria-hidden="true" />
+              {skill}<Plus className="h-3 w-3 text-stone-400" aria-hidden="true" />
             </button>
           ))}
           {!canAddCustom && suggestions.length === 0 && (

@@ -124,7 +124,7 @@ export function InterviewAuditPlayer({ audioUrl, transcript }: InterviewAuditPla
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-[#D93829]" />
+              <FileText className="h-4 w-4 text-red-400" />
               <CardTitle className="text-sm font-semibold text-stone-200">
                 Auditable Session Recording &amp; Transcript
               </CardTitle>
@@ -141,7 +141,7 @@ export function InterviewAuditPlayer({ audioUrl, transcript }: InterviewAuditPla
               disabled={transcript.length === 0}
               className="border-stone-800 bg-stone-900 text-xs text-stone-300 hover:bg-stone-800 h-8 gap-1.5"
             >
-              {hasCopied ? <Check className="h-3.5 w-3.5 text-orange-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {hasCopied ? <Check className="h-3.5 w-3.5 text-orange-400" /> : <Copy className="h-3.5 w-3.5" />}
               {hasCopied ? 'Copied' : 'Copy transcript'}
             </Button>
           </div>
@@ -270,7 +270,7 @@ export function InterviewAuditPlayer({ audioUrl, transcript }: InterviewAuditPla
           </div>
         ) : (
           <div className="flex items-center gap-2.5 rounded-xl border border-stone-800 bg-stone-900/40 p-3.5 text-xs text-stone-400">
-            <Radio className="h-4 w-4 text-stone-500 shrink-0" />
+            <Radio className="h-4 w-4 text-stone-400 shrink-0" />
             <span>
               Voice audio recording was not captured for this session (Text mode or microphone disabled). Verified chronological transcript is preserved below.
             </span>
@@ -279,19 +279,19 @@ export function InterviewAuditPlayer({ audioUrl, transcript }: InterviewAuditPla
 
         {/* Filter Input */}
         <div className="relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-stone-500" />
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search transcript by keywords, concepts, or speaker..."
-            className="pl-9 bg-stone-900 border-stone-800 text-xs text-stone-200 placeholder:text-stone-500"
+            className="pl-9 bg-stone-900 border-stone-800 text-xs text-stone-200 placeholder:text-stone-400"
           />
         </div>
 
         {/* Timestamped Transcript Stream */}
         <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
           {filteredTranscript.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-stone-800 p-8 text-center text-xs text-stone-500">
+            <div className="rounded-xl border border-dashed border-stone-800 p-8 text-center text-xs text-stone-400">
               {transcript.length === 0
                 ? 'No transcript events recorded for this session.'
                 : 'No transcript entries match your search query.'}
@@ -345,7 +345,7 @@ export function InterviewAuditPlayer({ audioUrl, transcript }: InterviewAuditPla
                         <button
                           type="button"
                           onClick={() => seek(timeSeconds)}
-                          className="inline-flex items-center gap-1 font-mono text-[10px] text-stone-500 hover:text-stone-300 transition-colors"
+                          className="inline-flex items-center gap-1 font-mono text-[10px] text-stone-400 hover:text-stone-300 transition-colors"
                           title="Click to jump audio here"
                         >
                           <Play className="h-2.5 w-2.5" />
@@ -353,7 +353,7 @@ export function InterviewAuditPlayer({ audioUrl, transcript }: InterviewAuditPla
                         </button>
                       )}
                       {!audioUrl && (
-                        <span className="font-mono text-[10px] text-stone-500">
+                        <span className="font-mono text-[10px] text-stone-400">
                           [{timeDisplay}]
                         </span>
                       )}

@@ -217,7 +217,7 @@ export function AdminInterviewsWorkspace({
 
         {interviews.length === 0 ? (
           <div className="mt-6 rounded-xl border border-dashed border-stone-800 px-5 py-14 text-center">
-            <MessageSquareText className="mx-auto h-8 w-8 text-stone-500" aria-hidden="true" />
+            <MessageSquareText className="mx-auto h-8 w-8 text-stone-400" aria-hidden="true" />
             <p className="mt-3 text-sm font-medium text-stone-200">0 Completed Interviews</p>
             <p className="mt-1 text-xs text-stone-400">Completed viva sessions will appear here for faculty review.</p>
           </div>
@@ -261,7 +261,7 @@ export function AdminInterviewsWorkspace({
                       <span className="font-mono text-base font-bold text-stone-100">
                         {interview.hasAiScore ? Math.round(interview.aiScore) : '—'}
                       </span>
-                      {interview.hasAiScore && <span className="text-xs text-stone-500">/100</span>}
+                      {interview.hasAiScore && <span className="text-xs text-stone-400">/100</span>}
                       {interview.override && (
                         <span className="ml-2 rounded border border-orange-500/20 bg-orange-500/10 px-1.5 py-0.5 text-xs font-semibold text-orange-400">
                           → {Math.round(interview.effectiveScore)}
@@ -285,7 +285,7 @@ export function AdminInterviewsWorkspace({
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <ChevronRight className="ml-auto h-4 w-4 text-stone-500 transition-transform group-hover:translate-x-0.5 group-hover:text-stone-300" />
+                      <ChevronRight className="ml-auto h-4 w-4 text-stone-400 transition-transform group-hover:translate-x-0.5 group-hover:text-stone-300" />
                     </td>
                   </tr>
                 ))}
@@ -393,7 +393,7 @@ export function AdminInterviewsWorkspace({
                                 }`}>
                                   {turn.speaker === 'student' ? 'Student' : 'Interviewer'}
                                 </span>
-                                <span className="inline-flex items-center gap-1 font-mono text-xs text-stone-500">
+                                <span className="inline-flex items-center gap-1 font-mono text-xs text-stone-400">
                                   <Clock3 className="h-3 w-3" />
                                   {formatTimestamp(turn.timestampSeconds)}
                                 </span>
@@ -437,7 +437,7 @@ export function AdminInterviewsWorkspace({
                       <h3 className="mt-0.5 text-base font-bold text-stone-100">AI evaluation &amp; reasoning</h3>
                       <p className="font-mono text-lg font-bold text-stone-100">
                         {selected.hasAiScore ? Math.round(selected.aiScore) : 'Pending'}
-                        {selected.hasAiScore && <span className="text-xs text-stone-500">/100</span>}
+                        {selected.hasAiScore && <span className="text-xs text-stone-400">/100</span>}
                       </p>
                     </div>
                     {selected.summary && (
@@ -465,7 +465,7 @@ export function AdminInterviewsWorkspace({
                           </div>
                         ))
                       ) : (
-                        <p className="text-xs text-stone-500">No category rubric included.</p>
+                        <p className="text-xs text-stone-400">No category rubric included.</p>
                       )}
                     </div>
                   </section>
@@ -496,17 +496,17 @@ export function AdminInterviewsWorkspace({
 
                     <div className="mt-4 grid grid-cols-2 gap-3">
                       <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-3">
-                        <p className="font-mono text-xs uppercase tracking-wider text-stone-500">Original AI</p>
+                        <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Original AI</p>
                         <p className="mt-1 text-xl font-bold text-stone-100">
                           {selected.hasAiScore ? Math.round(selected.aiScore) : 'Pending'}
-                          {selected.hasAiScore && <span className="text-xs text-stone-500">/100</span>}
+                          {selected.hasAiScore && <span className="text-xs text-stone-400">/100</span>}
                         </p>
                       </div>
                       <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-3">
-                        <p className="font-mono text-xs uppercase tracking-wider text-stone-500">Effective</p>
+                        <p className="font-mono text-xs uppercase tracking-wider text-stone-400">Effective</p>
                         <p className="mt-1 text-xl font-bold text-orange-400">
                           {Math.round(selected.effectiveScore)}
-                          <span className="text-xs text-stone-500">/100</span>
+                          <span className="text-xs text-stone-400">/100</span>
                         </p>
                       </div>
                     </div>
@@ -516,7 +516,7 @@ export function AdminInterviewsWorkspace({
                         <p className="text-xs font-medium text-stone-200">
                           Last overridden by {selected.override.facultyName}
                         </p>
-                        <p className="mt-0.5 text-xs text-stone-500">{formatDate(selected.override.overriddenAt)}</p>
+                        <p className="mt-0.5 text-xs text-stone-400">{formatDate(selected.override.overriddenAt)}</p>
                         <p className="mt-1.5 text-xs leading-relaxed text-stone-400">{selected.override.reason}</p>
                       </div>
                     )}
@@ -563,7 +563,7 @@ export function AdminInterviewsWorkspace({
                           onChange={(event) => setOverrideReason(event.target.value)}
                           disabled={isSaving || !selected.hasAiScore}
                           placeholder="Explain the evidence and rubric basis for changing this score…"
-                          className="mt-1.5 w-full resize-y rounded-lg border border-stone-800 bg-stone-950/80 px-3 py-2 text-xs leading-relaxed text-stone-200 outline-none placeholder:text-stone-500 focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
+                          className="mt-1.5 w-full resize-y rounded-lg border border-stone-800 bg-stone-950/80 px-3 py-2 text-xs leading-relaxed text-stone-200 outline-none placeholder:text-stone-400 focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
                         />
                       </div>
                       <button
@@ -583,7 +583,7 @@ export function AdminInterviewsWorkspace({
                           {overrideHistoryError}
                         </p>
                       ) : selected.overrideHistory.length === 0 ? (
-                        <p className="mt-2 text-xs text-stone-500">
+                        <p className="mt-2 text-xs text-stone-400">
                           No score overrides recorded yet.
                         </p>
                       ) : (
@@ -599,7 +599,7 @@ export function AdminInterviewsWorkspace({
                                   {Math.round(entry.previousScore)} → {Math.round(entry.overrideScore)}
                                 </span>
                               </div>
-                              <p className="mt-0.5 text-[11px] text-stone-500">{formatDate(entry.createdAt)}</p>
+                              <p className="mt-0.5 text-[11px] text-stone-400">{formatDate(entry.createdAt)}</p>
                               <p className="mt-1.5 leading-relaxed text-stone-300">{entry.reason}</p>
                             </li>
                           ))}

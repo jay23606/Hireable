@@ -182,11 +182,11 @@ export function ProctoredGuard({ children }: ProctoredGuardProps) {
       <div className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-stone-800 bg-[#1e1715]/95 px-4 backdrop-blur-md sm:px-6">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 rounded-lg border border-red-900/60 bg-red-950/40 px-2.5 py-1 text-xs font-semibold text-red-300">
-            <Lock className="h-3.5 w-3.5 text-[#D93829]" />
+            <Lock className="h-3.5 w-3.5 text-red-400" />
             <span>Proctored Exam Mode Active</span>
           </div>
           <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-stone-400">
-            <Timer className="h-3.5 w-3.5 text-stone-500" />
+            <Timer className="h-3.5 w-3.5 text-stone-400" />
             <span>Duration: {formatElapsed(elapsedSeconds)}</span>
           </div>
         </div>

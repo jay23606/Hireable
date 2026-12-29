@@ -49,7 +49,7 @@ const Editor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
   loading: () => (
     <div className="flex h-[520px] w-full items-center justify-center bg-[#1a1310] text-stone-400">
-      <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#D93829]" /> Loading editor...
+      <Loader2 className="mr-2 h-5 w-5 animate-spin text-red-400" /> Loading editor...
     </div>
   ),
 });
@@ -536,7 +536,7 @@ export function CodingIDE() {
                   : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
               }`}
             >
-              {isEvaluated && <Check className="h-3.5 w-3.5 text-orange-600" />}
+              {isEvaluated && <Check className="h-3.5 w-3.5 text-orange-400" />}
               <span>{prob.title}</span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
@@ -629,11 +629,11 @@ export function CodingIDE() {
                   <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-stone-400">Target complexities</h3>
                   <div className="mt-2.5 grid grid-cols-2 gap-3 text-xs">
                     <div className="rounded-xl border border-stone-800 bg-stone-900/80 p-3.5">
-                      <span className="text-stone-500 text-[11px]">Optimal Time</span>
+                      <span className="text-stone-400 text-[11px]">Optimal Time</span>
                       <p className="font-mono font-bold text-stone-200 mt-0.5">{activeProblem.optimal_time_complexity}</p>
                     </div>
                     <div className="rounded-xl border border-stone-800 bg-stone-900/80 p-3.5">
-                      <span className="text-stone-500 text-[11px]">Optimal Space</span>
+                      <span className="text-stone-400 text-[11px]">Optimal Space</span>
                       <p className="font-mono font-bold text-stone-200 mt-0.5">{activeProblem.optimal_space_complexity}</p>
                     </div>
                   </div>
@@ -644,7 +644,7 @@ export function CodingIDE() {
                   <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-4 space-y-3 font-mono text-xs">
                     <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-stone-400">Sample Test Case 0</h3>
                     <div>
-                      <span className="text-[10px] uppercase text-stone-500 font-semibold">Sample Input</span>
+                      <span className="text-[10px] uppercase text-stone-400 font-semibold">Sample Input</span>
                       <pre className="mt-1 rounded-lg border border-stone-800 bg-stone-950 p-2.5 text-stone-200 overflow-x-auto whitespace-pre-wrap">
                         {JSON.stringify(
                           activeProblem.test_cases[0].input ||
@@ -656,7 +656,7 @@ export function CodingIDE() {
                       </pre>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-stone-500 font-semibold">Sample Output</span>
+                      <span className="text-[10px] uppercase text-stone-400 font-semibold">Sample Output</span>
                       <pre className="mt-1 rounded-lg border border-stone-800 bg-stone-950 p-2.5 text-stone-200 overflow-x-auto whitespace-pre-wrap">
                         {JSON.stringify(activeProblem.test_cases[0].expected, null, 2)}
                       </pre>
@@ -677,7 +677,7 @@ export function CodingIDE() {
               <div className="space-y-5">
                 {isEvaluating ? (
                   <div className="flex h-64 flex-col items-center justify-center text-center">
-                    <Loader2 className="h-8 w-8 animate-spin text-[#D93829]" />
+                    <Loader2 className="h-8 w-8 animate-spin text-red-400" />
                     <h4 className="mt-3 font-semibold text-stone-200">Evaluating solution...</h4>
                     <p className="mt-1 text-xs text-stone-400">Analyzing time and space complexity, edge cases, and code structure.</p>
                   </div>
@@ -687,7 +687,7 @@ export function CodingIDE() {
                     <div className="rounded-xl border border-stone-800 bg-stone-900 p-4">
                       <div className="flex items-center justify-between">
                         <div>
-                          <p className="font-mono text-[10px] uppercase tracking-wider text-stone-500">Round 2 score</p>
+                          <p className="font-mono text-[10px] uppercase tracking-wider text-stone-400">Round 2 score</p>
                           <h3 className="text-2xl font-bold text-stone-100">{evaluation.overall_score} / 100</h3>
                         </div>
                         <div className="rounded-full border border-stone-700 bg-stone-800 px-3 py-1 font-mono text-xs font-semibold text-stone-200">
@@ -699,17 +699,17 @@ export function CodingIDE() {
 
                     {/* Complexity Benchmark */}
                     <div>
-                      <h4 className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">Complexity benchmark</h4>
+                      <h4 className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">Complexity benchmark</h4>
                       <div className="mt-2 grid grid-cols-2 gap-3 text-xs">
                         <div className="rounded-xl border border-stone-800 bg-stone-900/80 p-3">
-                          <span className="text-stone-500 text-[11px]">Your time complexity</span>
+                          <span className="text-stone-400 text-[11px]">Your time complexity</span>
                           <p className="font-mono font-bold text-stone-200">{evaluation.estimated_time_complexity}</p>
-                          <span className="text-[10px] text-stone-500">Optimal: {evaluation.optimal_time_complexity}</span>
+                          <span className="text-[10px] text-stone-400">Optimal: {evaluation.optimal_time_complexity}</span>
                         </div>
                         <div className="rounded-xl border border-stone-800 bg-stone-900/80 p-3">
-                          <span className="text-stone-500 text-[11px]">Your space complexity</span>
+                          <span className="text-stone-400 text-[11px]">Your space complexity</span>
                           <p className="font-mono font-bold text-stone-200">{evaluation.estimated_space_complexity}</p>
-                          <span className="text-[10px] text-stone-500">Optimal: {evaluation.optimal_space_complexity}</span>
+                          <span className="text-[10px] text-stone-400">Optimal: {evaluation.optimal_space_complexity}</span>
                         </div>
                       </div>
                       <p className="mt-2 text-xs text-stone-300">{evaluation.complexity_comparison}</p>
@@ -722,7 +722,7 @@ export function CodingIDE() {
                         <ul className="mt-1 space-y-1 text-xs text-stone-400">
                           {evaluation.strengths.map((s, i) => (
                             <li key={i} className="flex items-center gap-1.5">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-orange-600 shrink-0" />
+                              <CheckCircle2 className="h-3.5 w-3.5 text-orange-400 shrink-0" />
                               {s}
                             </li>
                           ))}
@@ -734,7 +734,7 @@ export function CodingIDE() {
                         <ul className="mt-1 space-y-1 text-xs text-stone-400">
                           {evaluation.improvement_areas.map((imp, i) => (
                             <li key={i} className="flex items-center gap-1.5">
-                              <ChevronRight className="h-3.5 w-3.5 text-stone-500 shrink-0" />
+                              <ChevronRight className="h-3.5 w-3.5 text-stone-400 shrink-0" />
                               {imp}
                             </li>
                           ))}
@@ -745,7 +745,7 @@ export function CodingIDE() {
                     {/* Interviewer Follow-Up Question & Automatic Progression */}
                     <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-4">
                       <div className="flex items-center gap-2 text-stone-300">
-                        <Brain className="h-4 w-4 text-[#D93829]" />
+                        <Brain className="h-4 w-4 text-red-400" />
                         <h4 className="font-semibold text-xs uppercase tracking-wider">Interviewer follow-up</h4>
                       </div>
                       <p className="mt-2 text-xs leading-relaxed text-stone-300">{evaluation.interviewer_follow_up}</p>
@@ -758,7 +758,7 @@ export function CodingIDE() {
                           </div>
                           {isAutoAdvancing && (
                             <div className="flex items-center gap-2 text-xs text-stone-400 animate-pulse">
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D93829]" />
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-red-400" />
                               <span>Advancing to next challenge...</span>
                             </div>
                           )}
@@ -778,7 +778,7 @@ export function CodingIDE() {
                             value={followUpAnswer}
                             onChange={(e) => setFollowUpAnswer(e.target.value)}
                             placeholder="Type your reasoning..."
-                            className="w-full rounded-lg border border-stone-800 bg-stone-900 p-2 text-xs text-stone-200 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                            className="w-full rounded-lg border border-stone-800 bg-stone-900 p-2 text-xs text-stone-200 placeholder:text-stone-400 focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                           />
                           <Button
                             size="sm"
@@ -798,8 +798,8 @@ export function CodingIDE() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex h-64 flex-col items-center justify-center text-center text-stone-500">
-                    <Brain className="h-7 w-7 text-stone-600" />
+                  <div className="flex h-64 flex-col items-center justify-center text-center text-stone-400">
+                    <Brain className="h-7 w-7 text-stone-400" />
                     <p className="mt-2 text-xs">Click &quot;Submit Code&quot; in the editor action bar to receive structured AI evaluation and complexity feedback on your solution.</p>
                   </div>
                 )}
@@ -813,7 +813,7 @@ export function CodingIDE() {
           {/* Editor Header Bar: Clean & Uncongested */}
           <div className="flex flex-wrap items-center justify-between border-b border-stone-800 bg-stone-950 px-5 py-3 gap-2">
             <div className="flex items-center gap-3">
-              <Code2 className="h-4 w-4 text-[#D93829]" />
+              <Code2 className="h-4 w-4 text-red-400" />
               <span className="font-mono text-xs font-semibold text-stone-200 truncate max-w-[220px]">
                 {activeProblem ? activeProblem.title : 'Code editor'}
               </span>
@@ -881,7 +881,7 @@ export function CodingIDE() {
               >
                 <Terminal className="h-3.5 w-3.5 text-stone-400" />
                 <span>Console</span>
-                <span className="text-[10px] text-stone-500">{isConsoleOpen ? '▲' : '▼'}</span>
+                <span className="text-[10px] text-stone-400">{isConsoleOpen ? '▲' : '▼'}</span>
               </button>
 
               {compileError ? (
@@ -889,12 +889,12 @@ export function CodingIDE() {
                   <AlertTriangle className="h-3.5 w-3.5" /> Compile Error
                 </span>
               ) : testOutput ? (
-                <span className="flex items-center gap-1.5 text-xs font-mono font-medium text-orange-600">
+                <span className="flex items-center gap-1.5 text-xs font-mono font-medium text-orange-400">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   {testOutput.filter((t) => t.passed).length}/{testOutput.length} Tests Passed
                 </span>
               ) : (
-                <span className="hidden sm:inline-block text-[11px] text-stone-500 font-mono">
+                <span className="hidden sm:inline-block text-[11px] text-stone-400 font-mono">
                   Live Sandbox • Node & Python
                 </span>
               )}
@@ -921,9 +921,9 @@ export function CodingIDE() {
                 className="h-10 px-4 sm:px-5 rounded-xl border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 font-semibold text-xs flex items-center gap-2 shadow-sm transition-all hover:border-stone-600 active:scale-[0.98] disabled:opacity-50"
               >
                 {isRunningTests ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
+                  <Loader2 className="h-4 w-4 animate-spin text-orange-400" />
                 ) : (
-                  <Play className="h-4 w-4 text-orange-600 fill-orange-600/20" />
+                  <Play className="h-4 w-4 text-orange-400 fill-orange-600/20" />
                 )}
                 <span>Run Code</span>
               </Button>
@@ -997,8 +997,8 @@ export function CodingIDE() {
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-3">
                     <div className="flex items-center gap-2">
                       {testOutput.every((t) => t.passed) ? (
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-orange-600">
-                          <CheckCircle2 className="h-4 w-4 text-orange-600" />
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-orange-400">
+                          <CheckCircle2 className="h-4 w-4 text-orange-400" />
                           Accepted ({testOutput.length}/{testOutput.length} test cases passed)
                         </span>
                       ) : (
@@ -1022,7 +1022,7 @@ export function CodingIDE() {
                           }`}
                         >
                           {tc.passed ? (
-                            <CheckCircle2 className="h-3 w-3 text-orange-600" />
+                            <CheckCircle2 className="h-3 w-3 text-orange-400" />
                           ) : (
                             <XCircle className="h-3 w-3 text-red-400" />
                           )}
@@ -1060,7 +1060,7 @@ export function CodingIDE() {
 
                       {/* Input */}
                       <div>
-                        <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider">Input (stdin)</span>
+                        <span className="text-[10px] font-semibold text-stone-400 uppercase tracking-wider">Input (stdin)</span>
                         <pre className="mt-1 rounded-lg border border-stone-800 bg-stone-950 p-2.5 text-stone-200 whitespace-pre-wrap overflow-x-auto">
                           {JSON.stringify(testOutput[selectedTestCaseIndex].input, null, 2)}
                         </pre>
@@ -1069,7 +1069,7 @@ export function CodingIDE() {
                       {/* Output */}
                       <div className="grid gap-3 sm:grid-cols-2">
                         <div>
-                          <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider">Your Output</span>
+                          <span className="text-[10px] font-semibold text-stone-400 uppercase tracking-wider">Your Output</span>
                           <pre className={`mt-1 rounded-lg border p-2.5 whitespace-pre-wrap overflow-x-auto ${
                             testOutput[selectedTestCaseIndex].passed
                               ? 'border-orange-900/60 bg-orange-950/30 text-orange-300'
@@ -1083,7 +1083,7 @@ export function CodingIDE() {
                           </pre>
                         </div>
                         <div>
-                          <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider">Expected Output</span>
+                          <span className="text-[10px] font-semibold text-stone-400 uppercase tracking-wider">Expected Output</span>
                           <pre className="mt-1 rounded-lg border border-stone-800 bg-stone-950 p-2.5 text-stone-200 whitespace-pre-wrap overflow-x-auto">
                             {JSON.stringify(testOutput[selectedTestCaseIndex].expected, null, 2)}
                           </pre>
@@ -1095,9 +1095,9 @@ export function CodingIDE() {
               ) : (
                 /* Idle Helper State */
                 <div className="rounded-xl border border-dashed border-stone-800 bg-stone-950/40 p-5 text-center">
-                  <Terminal className="mx-auto h-5 w-5 text-stone-500" />
+                  <Terminal className="mx-auto h-5 w-5 text-stone-400" />
                   <p className="mt-2 text-xs text-stone-400 font-sans">
-                    Click <span className="font-semibold text-stone-200">&quot;Run Code&quot;</span> to compile and test with sample inputs, or <span className="font-semibold text-orange-600">&quot;Submit Code&quot;</span> for full AI evaluation and scoring.
+                    Click <span className="font-semibold text-stone-200">&quot;Run Code&quot;</span> to compile and test with sample inputs, or <span className="font-semibold text-orange-400">&quot;Submit Code&quot;</span> for full AI evaluation and scoring.
                   </p>
                 </div>
               )}
@@ -1111,7 +1111,7 @@ export function CodingIDE() {
         <AlertDialogContent className="border border-stone-800 bg-[#28201E] max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-stone-100 flex items-center gap-2 text-lg">
-              <Sparkles className="h-5 w-5 text-[#D93829]" /> Finalize &amp; Submit Coding Exam?
+              <Sparkles className="h-5 w-5 text-red-400" /> Finalize &amp; Submit Coding Exam?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-stone-400 text-xs leading-relaxed">
               You are about to submit your Round 2 technical assessment solutions. All code executions, test results, and algorithmic complexity evaluations will be permanently recorded into your final evaluation.
@@ -1141,7 +1141,7 @@ export function CodingIDE() {
                       {evalRes.overall_score}/100 Evaluated
                     </Badge>
                   ) : (
-                    <Badge variant="outline" className="border-stone-800 bg-stone-900 text-stone-500 font-mono text-[10px]">
+                    <Badge variant="outline" className="border-stone-800 bg-stone-900 text-stone-400 font-mono text-[10px]">
                       Pending Evaluation
                     </Badge>
                   )}
@@ -1182,8 +1182,8 @@ export function CodingIDE() {
           </AlertDialogHeader>
 
           <div className="my-2 rounded-xl border border-stone-800 bg-stone-950/80 p-4 text-center">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500">Overall Coding Score</span>
-            <p className="text-3xl font-bold text-orange-600 mt-1">{averageScore || 85} / 100</p>
+            <span className="text-[11px] font-mono uppercase tracking-wider text-stone-400">Overall Coding Score</span>
+            <p className="text-3xl font-bold text-orange-400 mt-1">{averageScore || 85} / 100</p>
             <p className="text-[11px] text-stone-400 mt-1">{totalEvaluatedCount} challenges evaluated</p>
           </div>
 

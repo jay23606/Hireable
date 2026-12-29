@@ -157,7 +157,7 @@ export default function ReviewDetailsPage() {
             <ArrowLeft className="h-3.5 w-3.5" /> Back to Dashboard
           </Link>
           <h1 className="text-2xl font-bold tracking-tight text-stone-100 flex items-center gap-2.5">
-            <Sparkles className="h-6 w-6 text-[#D93829]" />
+            <Sparkles className="h-6 w-6 text-red-400" />
             Detailed Profile Review &amp; Diagnostic
           </h1>
           <p className="text-xs text-stone-400">
@@ -172,7 +172,7 @@ export default function ReviewDetailsPage() {
             variant="outline"
             className="border-stone-800 bg-stone-900 text-xs text-stone-200 hover:bg-stone-800 gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-spin text-[#D93829]' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-spin text-red-400' : ''}`} />
             {isAnalyzing ? 'Analyzing...' : 'Re-run Analysis'}
           </Button>
         </div>
@@ -180,8 +180,8 @@ export default function ReviewDetailsPage() {
 
       {loading && !activeResult ? (
         <div className="flex min-h-[40vh] items-center justify-center">
-          <div className="flex items-center gap-2 font-mono text-xs text-stone-500">
-            <Loader2 className="h-4 w-4 animate-spin text-[#D93829]" />
+          <div className="flex items-center gap-2 font-mono text-xs text-stone-400">
+            <Loader2 className="h-4 w-4 animate-spin text-red-400" />
             Loading granular review diagnostics...
           </div>
         </div>
@@ -192,7 +192,7 @@ export default function ReviewDetailsPage() {
             <CardHeader className="border-b border-stone-800/80 pb-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-stone-800 bg-stone-900 text-[#D93829]">
+                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-stone-800 bg-stone-900 text-red-400">
                     <FileText className="h-4 w-4" />
                   </span>
                   <div>
@@ -206,7 +206,7 @@ export default function ReviewDetailsPage() {
                   <span className="font-mono text-base font-bold text-stone-100">
                     {resume?.score ?? 0}
                   </span>
-                  <span className="text-[10px] text-stone-500 font-mono"> / 100</span>
+                  <span className="text-[10px] text-stone-400 font-mono"> / 100</span>
                 </div>
               </div>
             </CardHeader>
@@ -214,7 +214,7 @@ export default function ReviewDetailsPage() {
               {/* Pass / Fail Badges Grid */}
               <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">ATS Formatting</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">ATS Formatting</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {resume?.is_ats_friendly ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -229,7 +229,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Page Count Budget</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Page Count Budget</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {resume?.is_one_page ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -244,7 +244,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Action Verbs</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Action Verbs</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {resume?.uses_action_verbs ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -259,7 +259,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Grammar &amp; Spelling</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Grammar &amp; Spelling</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {!resume?.has_spelling_or_grammar_issues ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -292,7 +292,7 @@ export default function ReviewDetailsPage() {
               {/* Specific Fixes */}
               {Boolean(resume?.specific_fixes?.length) && (
                 <div className="space-y-2 pt-2">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">
                     Actionable Resume Improvements
                   </span>
                   <div className="grid gap-2">
@@ -329,14 +329,14 @@ export default function ReviewDetailsPage() {
                   <span className="font-mono text-base font-bold text-stone-100">
                     {github?.score ?? 0}
                   </span>
-                  <span className="text-[10px] text-stone-500 font-mono"> / 100</span>
+                  <span className="text-[10px] text-stone-400 font-mono"> / 100</span>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="p-5 space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Committed Secrets Scan</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Committed Secrets Scan</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {github?.has_committed_secrets ? (
                       <span className="text-red-400 flex items-center gap-1">
@@ -351,7 +351,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Pinned Repositories</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Pinned Repositories</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {(github?.pinned_repos_count ?? 0) >= 2 ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -366,7 +366,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Commit Frequency</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Commit Frequency</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {github?.has_recent_commits ?? true ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -383,7 +383,7 @@ export default function ReviewDetailsPage() {
 
               {Boolean(github?.specific_fixes?.length) && (
                 <div className="space-y-2 pt-2">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">
                     GitHub Recommendations
                   </span>
                   <div className="grid gap-2">
@@ -420,14 +420,14 @@ export default function ReviewDetailsPage() {
                   <span className="font-mono text-base font-bold text-stone-100">
                     {linkedin?.score ?? 0}
                   </span>
-                  <span className="text-[10px] text-stone-500 font-mono"> / 100</span>
+                  <span className="text-[10px] text-stone-400 font-mono"> / 100</span>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="p-5 space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Profile Completeness</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Profile Completeness</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {linkedin?.has_complete_profile ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -442,7 +442,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Skills Relevance</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Skills Relevance</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {linkedin?.skills_relevant ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -457,7 +457,7 @@ export default function ReviewDetailsPage() {
                 </div>
 
                 <div className="rounded-xl border border-stone-800 bg-stone-900/60 p-3 space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-500">Photo Detection</span>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">Photo Detection</span>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     {(linkedin?.has_photo ?? linkedin?.photo_detected) ? (
                       <span className="text-orange-400 flex items-center gap-1">
@@ -475,7 +475,7 @@ export default function ReviewDetailsPage() {
               {/* Ready-to-Paste Rewrites List */}
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">
                     Ready-to-Paste Profile Rewrites (1-Click Copy)
                   </span>
                 </div>
@@ -488,7 +488,7 @@ export default function ReviewDetailsPage() {
                         className="rounded-xl border border-stone-800 bg-stone-900/60 p-4 space-y-2 relative group hover:border-[#D93829]/50 transition-colors"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D93829]">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-red-400">
                             Suggested Rewrite #{i + 1}
                           </span>
                           <Button
@@ -515,7 +515,7 @@ export default function ReviewDetailsPage() {
                     ))}
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-dashed border-stone-800 p-6 text-center text-xs text-stone-500">
+                  <div className="rounded-xl border border-dashed border-stone-800 p-6 text-center text-xs text-stone-400">
                     No specific LinkedIn rewrites generated yet. Add your LinkedIn profile text or PDF on the Profile page to receive personalized copy.
                   </div>
                 )}

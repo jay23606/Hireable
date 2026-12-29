@@ -88,14 +88,14 @@ export function DashboardNavigation({ collapsed = false, onNavigate }: Dashboard
                 'flex items-center rounded-xl py-3 text-sm font-medium transition-colors',
                 collapsed ? 'justify-center px-2' : 'gap-3 px-4',
                 active
-                  ? 'border-l-4 border-red-600 bg-red-600/10 text-red-600'
+                  ? 'border-l-4 border-red-600 bg-red-600/10 text-red-400'
                   : 'text-stone-400 hover:text-stone-200'
               )}
             >
               <Icon
                 className={cn(
                   'h-5 w-5 shrink-0 transition-colors',
-                  active ? 'text-red-600' : 'text-stone-500 group-hover:text-stone-200'
+                  active ? 'text-red-400' : 'text-stone-400 group-hover:text-stone-200'
                 )}
                 aria-hidden="true"
               />
@@ -167,7 +167,7 @@ export function DashboardSidebar({ collapsed, onToggle }: DashboardSidebarProps)
             type="button"
             onClick={onToggle}
             aria-label="Collapse sidebar"
-            className="grid h-8 w-8 place-items-center rounded-xl text-stone-500 transition hover:bg-stone-800 hover:text-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+            className="grid h-8 w-8 place-items-center rounded-xl text-stone-400 transition hover:bg-stone-800 hover:text-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -179,7 +179,7 @@ export function DashboardSidebar({ collapsed, onToggle }: DashboardSidebarProps)
           type="button"
           onClick={onToggle}
           aria-label="Expand sidebar"
-          className="mx-auto mt-3 grid h-8 w-8 place-items-center rounded-xl text-stone-500 transition hover:bg-stone-800 hover:text-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+          className="mx-auto mt-3 grid h-8 w-8 place-items-center rounded-xl text-stone-400 transition hover:bg-stone-800 hover:text-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
         >
           <ChevronRight className="h-5 w-5" />
         </button>
@@ -250,7 +250,7 @@ export function DashboardSidebar({ collapsed, onToggle }: DashboardSidebarProps)
                 <span className="block truncate text-xs font-semibold text-white">
                   {displayName}
                 </span>
-                <span className="block truncate text-xs text-stone-500">
+                <span className="block truncate text-xs text-stone-400">
                   {user ? (user.targetRole?.trim() || (user.role === 'admin' ? 'Administrator' : 'Candidate')) : 'Preview Mode'}
                 </span>
               </span>
@@ -263,7 +263,7 @@ export function DashboardSidebar({ collapsed, onToggle }: DashboardSidebarProps)
                 href={authActionHref}
                 aria-label={user ? 'Settings' : 'Sign In'}
                 title={user ? 'Profile Settings' : 'Sign in to your account'}
-                className="grid h-8 w-8 place-items-center rounded-xl text-stone-500 transition hover:bg-stone-800 hover:text-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                className="grid h-8 w-8 place-items-center rounded-xl text-stone-400 transition hover:bg-stone-800 hover:text-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
               >
                 {user ? <Settings className="h-5 w-5" /> : <LogIn className="h-5 w-5" />}
               </Link>
@@ -273,7 +273,7 @@ export function DashboardSidebar({ collapsed, onToggle }: DashboardSidebarProps)
                   onClick={() => void handleSignOut()}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="grid h-8 w-8 place-items-center rounded-xl text-white/40 transition hover:bg-rose-500/15 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                  className="grid h-8 w-8 place-items-center rounded-xl text-stone-400 transition hover:bg-rose-500/15 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
                 >
                   <LogOut className="h-5 w-5" />
                 </button>

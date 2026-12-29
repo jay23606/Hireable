@@ -264,7 +264,7 @@ export function TextInterviewChat({
           <span className="text-xs font-semibold text-stone-200">
             {targetRole} Viva
           </span>
-          <span className="text-xs text-stone-500 font-mono">
+          <span className="text-xs text-stone-400 font-mono">
             Question #{questionCount || 1}
           </span>
         </div>
@@ -288,7 +288,7 @@ export function TextInterviewChat({
           <div className="space-y-3 min-h-[350px] max-h-[500px] overflow-y-auto pr-2">
             {status === 'connecting' && (
               <div className="flex flex-col items-center justify-center p-12 text-stone-400 space-y-2">
-                <Loader2 className="h-6 w-6 animate-spin text-[#D93829]" />
+                <Loader2 className="h-6 w-6 animate-spin text-red-400" />
                 <span className="text-xs font-mono">Connecting to Interview WebSocket engine...</span>
               </div>
             )}
@@ -337,7 +337,7 @@ export function TextInterviewChat({
 
             {isWaitingResponse && (
               <div className="flex items-center gap-2 text-stone-400 text-xs italic p-3">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D93829]" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-red-400" />
                 <span>Interviewer is evaluating your response and preparing the next question...</span>
               </div>
             )}
@@ -359,11 +359,11 @@ export function TextInterviewChat({
               }}
               disabled={isWaitingResponse || status !== 'connected'}
               placeholder="Type your structured answer here (press Enter to submit)..."
-              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-500 text-xs"
+              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 text-xs"
             />
 
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-stone-500">
+              <span className="text-[11px] text-stone-400">
                 Shift + Enter for new line &middot; Answers are recorded and audited for rubric grading
               </span>
 

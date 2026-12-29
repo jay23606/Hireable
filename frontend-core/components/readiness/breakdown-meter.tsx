@@ -35,7 +35,7 @@ export function BreakdownMeter({ label, value, maxPoints = 20 }: BreakdownMeterP
             {pointsFormatted} / {effectiveMaxPoints} pts
           </span>
           <span className="font-semibold text-stone-100">
-            {score}<span className="text-stone-500">/100</span>
+            {score}<span className="text-stone-400">/100</span>
           </span>
         </div>
       </div>

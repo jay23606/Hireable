@@ -66,15 +66,15 @@ export function AuthCanvas({ initialMode = 'login', initialStaff = false, redire
             {/* Telemetry Pills */}
             <div className="mt-7 flex w-full max-w-xs flex-col gap-2.5">
               <div className="flex items-center gap-2.5 rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 py-2 text-left">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D93829]" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-red-400" />
                 <span className="font-mono text-xs text-stone-300">15-minute adaptive technical viva</span>
               </div>
               <div className="flex items-center gap-2.5 rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 py-2 text-left">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D93829]" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-red-400" />
                 <span className="font-mono text-xs text-stone-300">Unified GitHub and resume graph</span>
               </div>
               <div className="flex items-center gap-2.5 rounded-lg border border-stone-800 bg-stone-900/80 px-3.5 py-2 text-left">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D93829]" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-red-400" />
                 <span className="font-mono text-xs text-stone-300">Official placement matching</span>
               </div>
             </div>

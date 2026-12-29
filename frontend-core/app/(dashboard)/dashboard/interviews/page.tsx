@@ -263,7 +263,7 @@ export default function InterviewHistoryPage() {
   if (isLoading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="font-mono text-xs text-stone-500">Loading interview history...</div>
+        <div className="font-mono text-xs text-stone-400">Loading interview history...</div>
       </div>
     );
   }
@@ -281,7 +281,7 @@ export default function InterviewHistoryPage() {
       {entries.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs text-stone-400">
-            <Filter className="h-3.5 w-3.5 text-stone-500" />
+            <Filter className="h-3.5 w-3.5 text-stone-400" />
             Filter:
           </div>
           <Select value={typeFilter} onValueChange={setTypeFilter}>
@@ -366,7 +366,7 @@ export default function InterviewHistoryPage() {
                       className={
                         entry.status === 'completed'
                           ? 'border border-stone-700 bg-stone-800 text-stone-200'
-                          : 'border border-stone-800 bg-stone-900 text-stone-500'
+                          : 'border border-stone-800 bg-stone-900 text-stone-400'
                       }
                     >
                       {entry.status}
@@ -374,7 +374,7 @@ export default function InterviewHistoryPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-xs text-stone-400">
                     <span className="flex items-center gap-1 font-mono text-[11px]">
-                      <Clock className="h-3 w-3 text-stone-500" />
+                      <Clock className="h-3 w-3 text-stone-400" />
                       {format(new Date(entry.completedAt || entry.createdAt), 'MMM d, yyyy')}
                     </span>
                     {entry.difficulty && <span className="capitalize">{entry.difficulty}</span>}
@@ -393,7 +393,7 @@ export default function InterviewHistoryPage() {
                       </span>
                       {entry.overallScore !== undefined && (
                         <span className="inline-flex items-center gap-1 rounded border border-[#D93829]/40 bg-[#D93829]/10 px-2 py-0.5 text-[11px] font-semibold text-[#FF8577]">
-                          <Award className="h-3 w-3 text-[#D93829]" />
+                          <Award className="h-3 w-3 text-red-400" />
                           Score: {entry.overallScore}/100
                         </span>
                       )}
@@ -431,7 +431,7 @@ export default function InterviewHistoryPage() {
                   <div className="space-y-3 border-t border-stone-800 pt-4">
                     <div className="rounded-lg border border-stone-800 bg-stone-950/50 p-3">
                       <p className="flex items-center gap-1.5 text-xs font-semibold text-stone-200">
-                        <FileText className="h-3.5 w-3.5 text-[#D93829]" /> AI feedback
+                        <FileText className="h-3.5 w-3.5 text-red-400" /> AI feedback
                       </p>
                       <p className="mt-1.5 text-xs leading-relaxed text-stone-400">
                         {entry.summary || 'The completed interview did not include a written summary.'}
@@ -465,25 +465,25 @@ export default function InterviewHistoryPage() {
                               <span className={turn.speaker === 'student' ? 'font-semibold text-stone-200' : 'font-semibold text-orange-400'}>
                                 {turn.speaker === 'student' ? 'Candidate' : 'Interviewer'}
                               </span>
-                              {turn.timestampSeconds !== null && <span className="font-mono text-stone-500">{formatTranscriptTime(turn.timestampSeconds)}</span>}
+                              {turn.timestampSeconds !== null && <span className="font-mono text-stone-400">{formatTranscriptTime(turn.timestampSeconds)}</span>}
                             </div>
                             <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-stone-400">{turn.text}</p>
                           </div>
                         )) : (
-                          <p className="py-4 text-center text-xs text-stone-500">No transcript was retained for this session.</p>
+                          <p className="py-4 text-center text-xs text-stone-400">No transcript was retained for this session.</p>
                         )}
                       </div>
                     </details>
 
                     <details className="rounded-lg border border-stone-800 bg-stone-950/40">
                       <summary className="flex cursor-pointer items-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-stone-300">
-                        <Code2 className="h-3.5 w-3.5 text-[#D93829]" /> Completed code snapshot
+                        <Code2 className="h-3.5 w-3.5 text-red-400" /> Completed code snapshot
                       </summary>
                       <div className="border-t border-stone-800 p-3">
                         {entry.codeHistory ? (
                           <pre className="max-h-96 overflow-auto rounded-lg bg-stone-950 p-3 text-xs leading-relaxed text-stone-300"><code>{entry.codeHistory}</code></pre>
                         ) : (
-                          <p className="py-3 text-xs text-stone-500">No Round 2 code was attached to this interview record.</p>
+                          <p className="py-3 text-xs text-stone-400">No Round 2 code was attached to this interview record.</p>
                         )}
                       </div>
                     </details>

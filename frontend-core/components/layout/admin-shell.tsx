@@ -83,14 +83,14 @@ function AdminNavigation({ collapsed = false, onNavigate }: AdminNavigationProps
                 'flex items-center rounded-xl py-3 text-sm font-medium transition-colors',
                 collapsed ? 'justify-center px-2' : 'gap-3 px-4',
                 active
-                  ? 'border-l-4 border-red-600 bg-red-600/10 text-red-600'
+                  ? 'border-l-4 border-red-600 bg-red-600/10 text-red-400'
                   : 'text-stone-400 hover:text-stone-200'
               )}
             >
               <Icon
                 className={cn(
                   'h-5 w-5 shrink-0 transition-colors',
-                  active ? 'text-red-600' : 'text-stone-400 group-hover:text-stone-200'
+                  active ? 'text-red-400' : 'text-stone-400 group-hover:text-stone-200'
                 )}
                 aria-hidden="true"
               />

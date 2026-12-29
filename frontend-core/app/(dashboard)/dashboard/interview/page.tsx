@@ -42,7 +42,7 @@ function Field({
     <div className="space-y-1.5">
       <Label htmlFor={htmlFor} className="text-xs font-medium text-stone-300">
         {label}
-        {hint && <span className="ml-2 font-normal text-stone-500">{hint}</span>}
+        {hint && <span className="ml-2 font-normal text-stone-400">{hint}</span>}
       </Label>
       {children}
     </div>
@@ -219,7 +219,7 @@ function ConfigureInterviewContent() {
       {queryCompany && (
         <div className="flex items-center justify-between rounded-2xl border border-[#D93829]/40 bg-[#D93829]/10 p-5">
           <div className="flex items-center gap-3.5">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#D93829]/20 text-[#D93829]">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#D93829]/20 text-red-400">
               <Building2 className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
@@ -251,7 +251,7 @@ function ConfigureInterviewContent() {
                 <Mic2 className="h-4 w-4" />
               </span>
               <div>
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">Round 1</span>
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">Round 1</span>
                 <h3 className="text-sm font-bold text-stone-100">Technical viva</h3>
               </div>
             </div>
@@ -301,7 +301,7 @@ function ConfigureInterviewContent() {
                 {user && isRound1Done ? <Code2 className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
               </span>
               <div>
-                <span className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${user && isRound1Done ? 'text-stone-500' : 'text-orange-400'}`}>
+                <span className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${user && isRound1Done ? 'text-stone-400' : 'text-orange-400'}`}>
                   {user && isRound1Done ? 'Round 2' : 'Round 2 (Locked)'}
                 </span>
                 <h3 className="text-sm font-bold text-stone-100">DSA + web dev IDE</h3>
@@ -363,7 +363,7 @@ function ConfigureInterviewContent() {
               value={targetCompany}
               onChange={(event) => setTargetCompany(event.target.value)}
               placeholder="e.g. Stripe, Google, Startup"
-              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-500 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
             />
           </Field>
 
@@ -416,7 +416,7 @@ function ConfigureInterviewContent() {
                 }
               }}
               placeholder="Add a topic (e.g. Distributed Systems, React, Algorithms)"
-              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-500 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
             />
             <Button
               variant="outline"
@@ -458,7 +458,7 @@ function ConfigureInterviewContent() {
                       : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
                   }`}
                 >
-                  {difficulty === item && <Check className="mr-1 inline h-3 w-3 text-[#D93829]" />}
+                  {difficulty === item && <Check className="mr-1 inline h-3 w-3 text-red-400" />}
                   {item}
                 </button>
               ))}
@@ -498,7 +498,7 @@ function ConfigureInterviewContent() {
                     : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
                 }`}
               >
-                <Mic2 className="h-3.5 w-3.5 text-[#D93829]" />
+                <Mic2 className="h-3.5 w-3.5 text-red-400" />
                 Voice Mode
               </button>
               <button
@@ -510,7 +510,7 @@ function ConfigureInterviewContent() {
                     : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
                 }`}
               >
-                <MessageSquare className="h-3.5 w-3.5 text-[#D93829]" />
+                <MessageSquare className="h-3.5 w-3.5 text-red-400" />
                 Text Mode
               </button>
             </div>
@@ -554,7 +554,7 @@ function ConfigureInterviewContent() {
               value={customInstructions}
               onChange={(event) => setCustomInstructions(event.target.value)}
               placeholder="e.g. Focus on concurrency tradeoffs, ask challenging follow-up questions, and evaluate scalability."
-              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-500 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
             />
           </Field>
         </div>
@@ -577,7 +577,7 @@ function ConfigureInterviewContent() {
 
         {/* Action Controls */}
         <div className="mt-7 flex flex-wrap items-center justify-between gap-4 border-t border-stone-800/80 pt-5">
-          <p className="text-xs text-stone-500">
+          <p className="text-xs text-stone-400">
             Profile skills, target role, and past evidence are automatically applied.
           </p>
           {!user ? (
@@ -640,7 +640,7 @@ export default function ConfigureInterviewPage() {
     <Suspense
       fallback={
         <div className="flex min-h-[400px] items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-[#D93829]" />
+          <Loader2 className="h-8 w-8 animate-spin text-red-400" />
         </div>
       }
     >

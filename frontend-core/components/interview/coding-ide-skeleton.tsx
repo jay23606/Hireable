@@ -73,7 +73,7 @@ export function CodingIDESkeleton() {
           {/* Editor Header */}
           <div className="flex items-center justify-between border-b border-stone-800 bg-stone-900/90 px-4 py-2.5">
             <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-[#D93829]" />
+              <Terminal className="h-4 w-4 text-red-400" />
               <div className="h-4 w-28 rounded bg-stone-800" />
             </div>
             <div className="flex items-center gap-2">
@@ -91,11 +91,11 @@ export function CodingIDESkeleton() {
               {/* Branded Warm Lava Spinner */}
               <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-orange-500/30 bg-[#28201E] shadow-xl shadow-red-950/50">
                 <div className="absolute inset-0 rounded-2xl bg-gradient-to-tr from-[#D93829]/25 via-orange-500/20 to-amber-500/10 animate-pulse" />
-                <Loader2 className="h-8 w-8 animate-spin text-[#D93829]" />
+                <Loader2 className="h-8 w-8 animate-spin text-red-400" />
               </div>
 
               <div className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/20 bg-orange-500/10 px-3 py-1 text-[11px] font-mono font-semibold text-orange-400 mb-2">
-                <Sparkles className="h-3 w-3 text-[#D93829]" />
+                <Sparkles className="h-3 w-3 text-red-400" />
                 <span>Generating Coding Assessment</span>
               </div>
 

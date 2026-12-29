@@ -20,7 +20,7 @@ export default function SignOutPage() {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#1a1310]">
-      <Loader2 className="h-6 w-6 animate-spin text-[#D93829]" />
+      <Loader2 className="h-6 w-6 animate-spin text-red-400" />
       <p className="text-sm text-stone-400">Signing you out...</p>
     </div>
   );

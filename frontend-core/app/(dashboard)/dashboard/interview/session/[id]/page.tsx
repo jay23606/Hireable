@@ -434,7 +434,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
         <Card className="rounded-2xl border border-stone-800 bg-[#28201E] shadow-none">
           <CardContent className="flex flex-col items-center justify-center gap-4 py-16">
             <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-stone-800 bg-stone-900">
-              <Loader2 className="h-7 w-7 text-[#D93829] animate-spin" />
+              <Loader2 className="h-7 w-7 text-red-400 animate-spin" />
             </div>
             <div className="text-center space-y-1">
               <h2 className="text-base font-semibold text-stone-100">Generating your interview results</h2>
@@ -455,7 +455,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
         <Card className="rounded-2xl border border-stone-800 bg-[#28201E] shadow-none">
           <CardContent className="flex flex-col items-center justify-center gap-4 py-16">
             <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-stone-800 bg-stone-900">
-              <Loader2 className="h-7 w-7 text-[#D93829] animate-spin" />
+              <Loader2 className="h-7 w-7 text-red-400 animate-spin" />
             </div>
             <div className="text-center space-y-1">
               <h2 className="text-base font-semibold text-stone-100">Connecting to your interview</h2>
@@ -509,7 +509,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-800 bg-stone-900 text-[#D93829]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-800 bg-stone-900 text-red-400">
             <Brain className="h-5 w-5" />
           </div>
           <div>
@@ -543,7 +543,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
           <div className="flex items-center gap-3">
             <div
               className={`flex h-10 w-10 items-center justify-center rounded-xl border border-stone-800 transition-colors ${
-                livekit.isInterviewerSpeaking ? 'bg-[#D93829]/20 text-[#D93829]' : 'bg-stone-900 text-stone-500'
+                livekit.isInterviewerSpeaking ? 'bg-[#D93829]/20 text-red-400' : 'bg-stone-900 text-stone-400'
               }`}
             >
               <Radio className="h-5 w-5" />
@@ -594,7 +594,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-stone-300">
-                    <Mic className="h-3.5 w-3.5 text-[#D93829]" /> Verbal Response (Speech-To-Text Transcribed Live)
+                    <Mic className="h-3.5 w-3.5 text-red-400" /> Verbal Response (Speech-To-Text Transcribed Live)
                   </span>
                   {livekit.currentCandidateAnswer && (
                     <button
@@ -718,12 +718,12 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
                   onChange={(e) => livekit.setCurrentCandidateAnswer(e.target.value)}
                   placeholder="Speak your response into the microphone... Your voice will transcribe here in real time. You can also edit or type directly at any time."
                   rows={4}
-                  className="flex w-full bg-transparent p-1 text-sm font-medium text-stone-100 placeholder:text-stone-500 focus:outline-none resize-none leading-relaxed"
+                  className="flex w-full bg-transparent p-1 text-sm font-medium text-stone-100 placeholder:text-stone-400 focus:outline-none resize-none leading-relaxed"
                 />
               </div>
 
               <div className="flex items-center justify-between pt-1">
-                <span className="text-xs text-stone-500">
+                <span className="text-xs text-stone-400">
                   Full conversation and audio stream recorded for faculty &amp; admin audit
                 </span>
                 <Button
@@ -751,7 +751,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
       {livekit.currentGreeting && !currentQuestion && (
         <Card className="rounded-2xl border border-stone-800 bg-[#28201E] shadow-none">
           <CardContent className="p-6 space-y-2.5">
-            <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">
               Interviewer greeting
             </div>
             <h2 className="text-base font-semibold leading-relaxed text-stone-100">
@@ -825,7 +825,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
       {/* End Interview */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-xs text-stone-400">
-          <Clock className="h-3.5 w-3.5 text-stone-500" />
+          <Clock className="h-3.5 w-3.5 text-stone-400" />
           <span>Automatic finish at the configured duration</span>
         </div>
         <AlertDialog>
@@ -868,9 +868,9 @@ function ConnectionStatusBadge({ status }: { status: string }) {
     connected: { label: 'Connected', color: 'border-stone-700 bg-stone-800 text-stone-200' },
     active: { label: 'Active', color: 'border-stone-700 bg-stone-800 text-stone-200' },
     connecting: { label: 'Connecting', color: 'border-amber-900/40 bg-amber-950/30 text-amber-300' },
-    disconnected: { label: 'Disconnected', color: 'border-stone-800 bg-stone-900 text-stone-500' },
+    disconnected: { label: 'Disconnected', color: 'border-stone-800 bg-stone-900 text-stone-400' },
     error: { label: 'Error', color: 'border-red-900/40 bg-red-950/30 text-red-300' },
-    idle: { label: 'Idle', color: 'border-stone-800 bg-stone-900 text-stone-500' },
+    idle: { label: 'Idle', color: 'border-stone-800 bg-stone-900 text-stone-400' },
     disconnecting: { label: 'Disconnecting', color: 'border-amber-900/40 bg-amber-950/30 text-amber-300' },
   };
   const c = config[status] || config.idle;

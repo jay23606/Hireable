@@ -335,12 +335,12 @@ export default function ActionPlanPage() {
           </Link>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-black tracking-tight text-stone-100 flex items-center gap-2.5">
-              <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#D93829]/15 text-[#D93829]">
+              <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#D93829]/15 text-red-400">
                 <Target className="h-5 w-5" />
               </span>
               Placement Readiness Action Plan
             </h1>
-            <Badge className="border-[#D93829]/40 bg-[#D93829]/15 text-[#D93829] text-[11px] font-semibold">
+            <Badge className="border-[#D93829]/40 bg-[#D93829]/15 text-red-400 text-[11px] font-semibold">
               FAANG &amp; SDE Screening Standards
             </Badge>
           </div>
@@ -356,7 +356,7 @@ export default function ActionPlanPage() {
             variant="outline"
             className="border-stone-800 bg-stone-900 text-xs font-semibold text-stone-200 hover:border-[#D93829]/60 hover:bg-stone-800 gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-spin text-[#D93829]' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-spin text-red-400' : ''}`} />
             {isAnalyzing ? 'Evaluating...' : 'Re-Evaluate Profile'}
           </Button>
 
@@ -497,8 +497,8 @@ export default function ActionPlanPage() {
 
       {loading && !activeResult ? (
         <div className="flex min-h-[40vh] items-center justify-center">
-          <div className="flex items-center gap-2 font-mono text-xs text-stone-500">
-            <Loader2 className="h-5 w-5 animate-spin text-[#D93829]" />
+          <div className="flex items-center gap-2 font-mono text-xs text-stone-400">
+            <Loader2 className="h-5 w-5 animate-spin text-red-400" />
             Loading complete uncompressed review JSON...
           </div>
         </div>
@@ -512,7 +512,7 @@ export default function ActionPlanPage() {
               <CardHeader className="border-b border-stone-800/80 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-[#D93829]">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-red-400">
                       <FileText className="h-5 w-5" />
                     </span>
                     <div>
@@ -530,7 +530,7 @@ export default function ActionPlanPage() {
                         CAPPED AT 60
                       </Badge>
                     )}
-                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-[#D93829]">
+                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-red-400">
                       {resume?.score ?? 0}/100
                     </span>
                   </div>
@@ -608,7 +608,7 @@ export default function ActionPlanPage() {
                           key={idx}
                           className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300"
                         >
-                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">
+                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">
                             {idx + 1}
                           </span>
                           <span className="flex-1">{fix}</span>
@@ -643,7 +643,7 @@ export default function ActionPlanPage() {
               <CardHeader className="border-b border-stone-800/80 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-[#D93829]">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-red-400">
                       <GitBranch className="h-5 w-5" />
                     </span>
                     <div>
@@ -661,7 +661,7 @@ export default function ActionPlanPage() {
                         CAPPED AT 50
                       </Badge>
                     )}
-                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-[#D93829]">
+                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-red-400">
                       {githubScore}/100
                     </span>
                   </div>
@@ -735,7 +735,7 @@ export default function ActionPlanPage() {
                           key={idx}
                           className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300"
                         >
-                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">
+                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">
                             {idx + 1}
                           </span>
                           <span className="flex-1">{fix}</span>
@@ -756,7 +756,7 @@ export default function ActionPlanPage() {
               <CardHeader className="border-b border-stone-800/80 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-[#D93829]">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-red-400">
                       <FolderGit2 className="h-5 w-5" />
                     </span>
                     <div>
@@ -829,7 +829,7 @@ export default function ActionPlanPage() {
                                   disabled={isVerifying}
                                   className="h-8 border-stone-700 bg-stone-800 text-xs text-stone-200 hover:border-[#D93829]/60 hover:bg-stone-700 gap-1.5"
                                 >
-                                  <RefreshCw className={`h-3 w-3 ${isVerifying ? 'animate-spin text-[#D93829]' : ''}`} />
+                                  <RefreshCw className={`h-3 w-3 ${isVerifying ? 'animate-spin text-red-400' : ''}`} />
                                   {isVerifying ? 'Checking...' : 'Run Live Check'}
                                 </Button>
                               )}
@@ -851,25 +851,25 @@ export default function ActionPlanPage() {
                             <div className="mt-3 space-y-3 rounded-lg border border-stone-800/80 bg-stone-950/70 p-3.5">
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                                 <div>
-                                  <span className="text-stone-500 block text-[10px] uppercase">Quality Score</span>
+                                  <span className="text-stone-400 block text-[10px] uppercase">Quality Score</span>
                                   <span className="font-mono font-bold text-stone-200">
                                     {matchedCheck.quality_score}/100
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-stone-500 block text-[10px] uppercase">Console Errors</span>
+                                  <span className="text-stone-400 block text-[10px] uppercase">Console Errors</span>
                                   <span className={`font-mono font-bold ${matchedCheck.console_errors?.length ? 'text-red-400' : 'text-orange-400'}`}>
                                     {matchedCheck.console_errors?.length || 0} errors
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-stone-500 block text-[10px] uppercase">Mobile Friendly</span>
+                                  <span className="text-stone-400 block text-[10px] uppercase">Mobile Friendly</span>
                                   <span className={`font-mono font-bold ${matchedCheck.mobile_friendly ? 'text-orange-400' : 'text-red-400'}`}>
                                     {matchedCheck.mobile_friendly ? 'Pass (Responsive)' : 'Failed (Overflow)'}
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-stone-500 block text-[10px] uppercase">State Management</span>
+                                  <span className="text-stone-400 block text-[10px] uppercase">State Management</span>
                                   <span className={`font-mono font-bold ${matchedCheck.has_complex_state !== false ? 'text-orange-400' : 'text-stone-400'}`}>
                                     {matchedCheck.has_complex_state !== false ? 'Interactive State' : 'Static (Deducted)'}
                                   </span>
@@ -883,7 +883,7 @@ export default function ActionPlanPage() {
                                   </span>
                                   {matchedCheck.recommendations.map((rec, rIdx) => (
                                     <div key={rIdx} className="text-xs text-stone-300 flex items-start gap-2">
-                                      <span className="text-[#D93829] font-bold">&bull;</span>
+                                      <span className="text-red-400 font-bold">&bull;</span>
                                       <span>{rec}</span>
                                     </div>
                                   ))}
@@ -896,7 +896,7 @@ export default function ActionPlanPage() {
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-dashed border-stone-800 p-6 text-center text-xs text-stone-500">
+                  <div className="rounded-xl border border-dashed border-stone-800 p-6 text-center text-xs text-stone-400">
                     No projects found on your profile. Add deployed projects with repositories and live links in your profile.
                   </div>
                 )}
@@ -912,7 +912,7 @@ export default function ActionPlanPage() {
               <CardHeader className="border-b border-stone-800/80 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-[#D93829]">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-red-400">
                       <Linkedin className="h-5 w-5" />
                     </span>
                     <div>
@@ -930,7 +930,7 @@ export default function ActionPlanPage() {
                         CAPPED AT 70
                       </Badge>
                     )}
-                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-[#D93829]">
+                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-red-400">
                       {linkedin?.score ?? 0}/100
                     </span>
                   </div>
@@ -994,7 +994,7 @@ export default function ActionPlanPage() {
                       <h4 className="text-xs font-bold uppercase tracking-wider text-stone-400">
                         Ready-to-Paste AI Rewrites (Click to Copy)
                       </h4>
-                      <span className="text-[11px] text-stone-500">1-click paste into LinkedIn</span>
+                      <span className="text-[11px] text-stone-400">1-click paste into LinkedIn</span>
                     </div>
 
                     <div className="space-y-3">
@@ -1049,7 +1049,7 @@ export default function ActionPlanPage() {
                           key={idx}
                           className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300"
                         >
-                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">
+                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">
                             {idx + 1}
                           </span>
                           <span className="flex-1">{fix}</span>
@@ -1070,7 +1070,7 @@ export default function ActionPlanPage() {
               <CardHeader className="border-b border-stone-800/80 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-[#D93829]">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl border border-stone-800 bg-stone-900 text-red-400">
                       <Code2 className="h-5 w-5" />
                     </span>
                     <div>
@@ -1088,7 +1088,7 @@ export default function ActionPlanPage() {
                         NEEDS PRACTICE
                       </Badge>
                     )}
-                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-[#D93829]">
+                    <span className="rounded-xl border border-stone-800 bg-stone-900/80 px-3 py-1 font-mono text-sm font-bold text-red-400">
                       {Math.round(leetcodeScore)}/100
                     </span>
                     <span className="rounded-md border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-xs font-semibold text-orange-400">
@@ -1106,7 +1106,7 @@ export default function ActionPlanPage() {
                     <p className="mt-1 font-mono text-xl font-bold text-stone-100">
                       {leetcode?.total_solved ?? 0}
                     </p>
-                    <span className="text-[10px] text-stone-500">Benchmark: 300+</span>
+                    <span className="text-[10px] text-stone-400">Benchmark: 300+</span>
                   </div>
 
                   <div className="rounded-xl border border-stone-800 bg-stone-900/70 p-3.5 text-center">
@@ -1114,7 +1114,7 @@ export default function ActionPlanPage() {
                     <p className="mt-1 font-mono text-xl font-bold text-amber-400">
                       {leetcode?.easy_solved ?? 0}
                     </p>
-                    <span className="text-[10px] text-stone-500">Fundamentals</span>
+                    <span className="text-[10px] text-stone-400">Fundamentals</span>
                   </div>
 
                   <div className="rounded-xl border border-stone-800 bg-stone-900/70 p-3.5 text-center">
@@ -1122,7 +1122,7 @@ export default function ActionPlanPage() {
                     <p className="mt-1 font-mono text-xl font-bold text-orange-400">
                       {leetcode?.medium_solved ?? 0}
                     </p>
-                    <span className="text-[10px] text-stone-500">Target: 120+</span>
+                    <span className="text-[10px] text-stone-400">Target: 120+</span>
                   </div>
 
                   <div className="rounded-xl border border-stone-800 bg-stone-900/70 p-3.5 text-center">
@@ -1130,7 +1130,7 @@ export default function ActionPlanPage() {
                     <p className="mt-1 font-mono text-xl font-bold text-rose-400">
                       {leetcode?.hard_solved ?? 0}
                     </p>
-                    <span className="text-[10px] text-stone-500">Target: 30+</span>
+                    <span className="text-[10px] text-stone-400">Target: 30+</span>
                   </div>
 
                   <div className="rounded-xl border border-stone-800 bg-stone-900/70 p-3.5 text-center">
@@ -1138,7 +1138,7 @@ export default function ActionPlanPage() {
                     <p className="mt-1 font-mono text-xl font-bold text-stone-100">
                       {leetcode?.contest_rating ? Math.round(leetcode.contest_rating) : 'N/A'}
                     </p>
-                    <span className="text-[10px] text-stone-500">
+                    <span className="text-[10px] text-stone-400">
                       {leetcode?.global_ranking ? `Top #${leetcode.global_ranking.toLocaleString()}` : 'Unranked'}
                     </span>
                   </div>
@@ -1184,7 +1184,7 @@ export default function ActionPlanPage() {
                   <div className="space-y-2">
                     {(leetcode?.total_solved ?? 0) < 300 && (
                       <div className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300">
-                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">1</span>
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">1</span>
                         <div className="flex-1">
                           <strong className="text-stone-100">Cross the 300+ problem threshold: </strong>
                           Your profile currently shows {leetcode?.total_solved ?? 0} solved problems. Aim for at least 300 problems to maximize recruiter confidence during campus and off-campus screenings.
@@ -1194,7 +1194,7 @@ export default function ActionPlanPage() {
 
                     {(leetcode?.medium_solved ?? 0) < 120 && (
                       <div className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300">
-                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">2</span>
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">2</span>
                         <div className="flex-1">
                           <strong className="text-stone-100">Solve more Mediums involving Graph traversal: </strong>
                           Focus practice on BFS/DFS traversal, Dijkstra, Topological Sort, and Tree DP. Top tech companies frequently draw Round 2 coding problems from Medium-difficulty graph paradigms.
@@ -1204,7 +1204,7 @@ export default function ActionPlanPage() {
 
                     {(!leetcode?.contest_rating || leetcode.contest_rating < 1600) && (
                       <div className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300">
-                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">3</span>
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">3</span>
                         <div className="flex-1">
                           <strong className="text-stone-100">Increase contest participation: </strong>
                           Join Biweekly and Weekly LeetCode Contests to build speed under time constraints and target a contest rating of 1600+ (Knight tier).
@@ -1214,7 +1214,7 @@ export default function ActionPlanPage() {
 
                     {(leetcode?.hard_solved ?? 0) < 30 && (
                       <div className="flex items-start gap-2.5 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-xs leading-relaxed text-stone-300">
-                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-[#D93829]">4</span>
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#D93829]/20 text-[10px] font-bold text-red-400">4</span>
                         <div className="flex-1">
                           <strong className="text-stone-100">Tackle advanced algorithmic patterns: </strong>
                           Attempt at least 30 Hard problems covering Monotonic Stack, Segment Trees, Trie, and Interval DP to differentiate yourself for senior/FAANG placement tiers.

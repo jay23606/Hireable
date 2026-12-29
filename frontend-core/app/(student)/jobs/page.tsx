@@ -176,7 +176,7 @@ function JobsWorkspace() {
 
       {tab === 'tracker' && !applicationsHydrated && (
         <div className="grid min-h-48 place-items-center">
-          <Loader2 className="h-6 w-6 animate-spin text-stone-500" />
+          <Loader2 className="h-6 w-6 animate-spin text-stone-400" />
         </div>
       )}
 
@@ -207,7 +207,7 @@ function JobsWorkspace() {
 
 export default function JobsPage() {
   return (
-    <Suspense fallback={<div className="grid min-h-64 place-items-center"><Loader2 className="h-6 w-6 animate-spin text-stone-500" /></div>}>
+    <Suspense fallback={<div className="grid min-h-64 place-items-center"><Loader2 className="h-6 w-6 animate-spin text-stone-400" /></div>}>
       <JobsWorkspace />
     </Suspense>
   );

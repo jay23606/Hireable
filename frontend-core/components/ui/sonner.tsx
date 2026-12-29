@@ -22,7 +22,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
             'group toast group-[.toaster]:rounded-xl group-[.toaster]:border group-[.toaster]:border-stone-800 group-[.toaster]:bg-[#28201E] group-[.toaster]:text-stone-100 group-[.toaster]:shadow-2xl group-[.toaster]:font-sans group-[.toaster]:text-xs',
           description: 'group-[.toast]:text-stone-400 group-[.toast]:text-[11px]',
           error:
-            '!border-[#D93829]/70 !bg-[#28201E] !text-[#FFD2CC] [&_[data-icon]]:!text-[#D93829]',
+            '!border-[#D93829]/70 !bg-[#28201E] !text-[#FFD2CC] [&_[data-icon]]:!text-red-400',
           success:
             '!border-emerald-700/60 !bg-[#28201E] !text-emerald-200 [&_[data-icon]]:!text-emerald-400',
           warning:

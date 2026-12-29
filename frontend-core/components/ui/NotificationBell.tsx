@@ -33,7 +33,7 @@ function formatRelativeTime(timestamp: string, now: number | null): string {
 function NotificationTypeIcon({ type }: Pick<NotificationItem, 'type'>) {
   if (type === 'success') return <CircleCheck className="h-4 w-4 text-orange-500" />;
   if (type === 'warning') return <AlertTriangle className="h-4 w-4 text-amber-400" />;
-  return <Info className="h-4 w-4 text-[#D93829]" />;
+  return <Info className="h-4 w-4 text-red-400" />;
 }
 
 export function NotificationBell() {
@@ -142,7 +142,7 @@ export function NotificationBell() {
 
           <div className="max-h-[22rem] overflow-y-auto p-2">
             {notifications.length === 0 ? (
-              <p className="px-3 py-8 text-center text-xs text-stone-500">Workspace updates will appear here.</p>
+              <p className="px-3 py-8 text-center text-xs text-stone-400">Workspace updates will appear here.</p>
             ) : notifications.map((notification) => (
               <div
                 key={notification.id}
@@ -157,7 +157,7 @@ export function NotificationBell() {
                     {!notification.read && <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[#D93829]" />}
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-stone-400">{notification.message}</p>
-                  <time dateTime={notification.timestamp} className="mt-1.5 block text-[10px] text-stone-500">
+                  <time dateTime={notification.timestamp} className="mt-1.5 block text-[10px] text-stone-400">
                     {formatRelativeTime(notification.timestamp, now)}
                   </time>
                 </div>

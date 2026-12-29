@@ -752,13 +752,13 @@ export default function ProfilePage() {
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-orange-400">Read-only score summary</p>
               <h2 id="profile-readiness-heading" className="mt-1 text-xl font-bold text-stone-100">Current readiness scores</h2>
-              <p className="mt-1 text-xs text-stone-500">{formatScoreUpdatedAt(readiness?.updatedAt)}</p>
+              <p className="mt-1 text-xs text-stone-400">{formatScoreUpdatedAt(readiness?.updatedAt)}</p>
             </div>
           </div>
           <div className="rounded-xl border border-stone-800 bg-stone-950 px-4 py-3 text-right">
             <p className="font-mono text-2xl font-bold text-stone-100">
               {Math.round(readiness?.totalScore ?? 0)}
-              <span className="text-sm text-stone-500">/100</span>
+              <span className="text-sm text-stone-400">/100</span>
             </p>
             <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-stone-400">
               {readinessTier(readiness?.totalScore, readiness?.readinessLevel)}
@@ -803,7 +803,7 @@ export default function ProfilePage() {
                   onChange={(e) => setDisplayName(e.target.value)}
                   className="w-full rounded-xl border border-stone-800 bg-stone-950 px-4 py-3 text-sm text-stone-100 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/50"
                 />
-                <User className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 text-stone-500" />
+                <User className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 text-stone-400" />
               </div>
             </div>
 
@@ -834,7 +834,7 @@ export default function ProfilePage() {
                   onChange={(e) => setGithub(e.target.value)}
                   className="w-full rounded-xl border border-stone-800 bg-stone-950 px-4 py-3 text-sm text-stone-100 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/50"
                 />
-                <GitBranch className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 text-stone-500" />
+                <GitBranch className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 text-stone-400" />
               </div>
             </div>
 
@@ -852,7 +852,7 @@ export default function ProfilePage() {
                   placeholder="https://leetcode.com/u/yourhandle"
                   className="w-full rounded-xl border border-stone-800 bg-stone-950 px-4 py-3 text-sm text-stone-100 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/50"
                 />
-                <Code2 className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 text-stone-500" />
+                <Code2 className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 text-stone-400" />
               </div>
             </div>
           </div>
@@ -863,7 +863,7 @@ export default function ProfilePage() {
           <h2 className="font-display text-lg font-bold text-stone-100">
             Document Ingestion & Proof of Work
           </h2>
-          <p className="mt-1 text-xs text-stone-500">
+          <p className="mt-1 text-xs text-stone-400">
             Re-uploading new versions immediately recalculates your placement readiness score.
           </p>
 
@@ -894,7 +894,7 @@ export default function ProfilePage() {
                 <p className="mt-2 text-xs font-semibold text-stone-100">
                   {newResume ? newResume.name : 'Upload New Resume (PDF / DOCX)'}
                 </p>
-                <p className="text-[10px] text-stone-500">Max 10 MB • Re-indexes skill graph</p>
+                <p className="text-[10px] text-stone-400">Max 10 MB • Re-indexes skill graph</p>
               </div>
             </div>
 
@@ -924,7 +924,7 @@ export default function ProfilePage() {
                 <p className="mt-2 text-xs font-semibold text-stone-100">
                   {newLinkedIn ? newLinkedIn.name : 'Upload New LinkedIn PDF'}
                 </p>
-                <p className="text-[10px] text-stone-500">Exports experience bullets</p>
+                <p className="text-[10px] text-stone-400">Exports experience bullets</p>
               </div>
             </div>
           </div>
@@ -962,7 +962,7 @@ export default function ProfilePage() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-stone-200">Active Resume File</span>
-                <span className={candidate?.resumePdfPath ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-500 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
+                <span className={candidate?.resumePdfPath ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-400 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
                   {candidate?.resumePdfPath ? 'Active' : 'Missing'}
                 </span>
               </div>
@@ -996,7 +996,7 @@ export default function ProfilePage() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-stone-200">Active LinkedIn PDF</span>
-                <span className={candidate?.linkedinPdfPath ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-500 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
+                <span className={candidate?.linkedinPdfPath ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-400 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
                   {candidate?.linkedinPdfPath ? 'Active' : 'Missing'}
                 </span>
               </div>
@@ -1030,7 +1030,7 @@ export default function ProfilePage() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-stone-200">Extracted / Pasted Bio Text</span>
-                <span className={linkedinText ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-500 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
+                <span className={linkedinText ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-400 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
                   {linkedinText ? 'Present' : 'Empty'}
                 </span>
               </div>
@@ -1064,7 +1064,7 @@ export default function ProfilePage() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-stone-200">LinkedIn Profile URL</span>
-                <span className={linkedinUrl ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-500 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
+                <span className={linkedinUrl ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-400 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
                   {linkedinUrl ? 'Linked' : 'Not set'}
                 </span>
               </div>
@@ -1098,7 +1098,7 @@ export default function ProfilePage() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-stone-200">GitHub Identity</span>
-                <span className={github ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-500 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
+                <span className={github ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-400 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
                   {github ? 'Linked' : 'Not set'}
                 </span>
               </div>
@@ -1132,7 +1132,7 @@ export default function ProfilePage() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-stone-200">LeetCode / Coding Profile URL</span>
-                <span className={leetcodeUrl ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-500 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
+                <span className={leetcodeUrl ? 'text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider' : 'text-stone-400 bg-stone-900/80 border border-stone-800 px-2 py-1 rounded-md text-xs font-medium uppercase tracking-wider'}>
                   {leetcodeUrl ? 'Linked' : 'Not set'}
                 </span>
               </div>
@@ -1181,7 +1181,7 @@ export default function ProfilePage() {
 
           <div className="mt-4 space-y-3">
             {projects.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-stone-800 p-6 text-center text-xs text-stone-500">
+              <div className="rounded-xl border border-dashed border-stone-800 p-6 text-center text-xs text-stone-400">
                 No parsed projects in database. Click &ldquo;Add Project&rdquo; to add your technical repos.
               </div>
             ) : (
@@ -1320,7 +1320,7 @@ export default function ProfilePage() {
                   onChange={(e) => setFieldValueDraft(e.target.value)}
                   rows={5}
                   placeholder="Paste or edit bio and experience bullets..."
-                  className="w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-2.5 text-xs text-stone-100 placeholder:text-stone-600 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                  className="w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-2.5 text-xs text-stone-100 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
                 />
               ) : (
                 <input
@@ -1388,7 +1388,7 @@ export default function ProfilePage() {
             <div className="mt-4 space-y-3.5">
               <div>
                 <label htmlFor="project-title" className="mb-1 block text-xs font-medium text-stone-300">
-                  Project Title <span className="text-[#D93829]">*</span>
+                  Project Title <span className="text-red-400">*</span>
                 </label>
                 <input
                   id="project-title"
@@ -1433,7 +1433,7 @@ export default function ProfilePage() {
 
               <div>
                 <label htmlFor="project-description" className="mb-1 block text-xs font-medium text-stone-300">
-                  Project Description <span className="text-[#D93829]">*</span>
+                  Project Description <span className="text-red-400">*</span>
                 </label>
                 <textarea
                   id="project-description"
@@ -1442,7 +1442,7 @@ export default function ProfilePage() {
                   onChange={(e) => setProjectForm((prev) => ({ ...prev, description: e.target.value }))}
                   placeholder="Key features, architecture, tools used, and measurable impact..."
                   rows={3}
-                  className="w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-2.5 text-xs text-stone-100 placeholder:text-stone-600 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                  className="w-full rounded-xl border border-stone-800 bg-stone-950 px-3.5 py-2.5 text-xs text-stone-100 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
                 />
               </div>
             </div>

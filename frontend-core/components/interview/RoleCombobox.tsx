@@ -87,12 +87,12 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
-        className="flex h-10 w-full items-center justify-between rounded-lg border border-stone-800 bg-stone-900 px-3 py-2 text-sm text-stone-200 placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#D93829] focus:ring-offset-2 focus:ring-offset-[#1a1310] disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex h-10 w-full items-center justify-between rounded-lg border border-stone-800 bg-stone-900 px-3 py-2 text-sm text-stone-200 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#D93829] focus:ring-offset-2 focus:ring-offset-[#1a1310] disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <span className={`truncate ${value ? 'text-stone-100 font-medium' : 'text-stone-500'}`}>
+        <span className={`truncate ${value ? 'text-stone-100 font-medium' : 'text-stone-400'}`}>
           {value || 'Select target role...'}
         </span>
-        <div className="flex items-center gap-1.5 shrink-0 text-stone-500">
+        <div className="flex items-center gap-1.5 shrink-0 text-stone-400">
           {value && (
             <span
               role="button"
@@ -119,14 +119,14 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
         <div className="absolute left-0 top-full z-50 mt-1.5 w-full rounded-xl border border-stone-800 bg-[#28201E] p-2 shadow-lg shadow-black/50 animate-in fade-in-0 zoom-in-95">
           {/* Search Input */}
           <div className="relative mb-2">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-stone-500 pointer-events-none" />
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-stone-400 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search roles..."
-              className="h-8 w-full rounded-lg border border-stone-800 bg-stone-900 pl-8 pr-3 text-xs text-stone-200 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+              className="h-8 w-full rounded-lg border border-stone-800 bg-stone-900 pl-8 pr-3 text-xs text-stone-200 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
             />
           </div>
 
@@ -144,10 +144,10 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
               }`}
             >
               <span className="flex items-center gap-2">
-                <PenLine className="h-3.5 w-3.5 text-[#D93829] shrink-0" />
+                <PenLine className="h-3.5 w-3.5 text-red-400 shrink-0" />
                 <span>{OTHER_OPTION}</span>
               </span>
-              {isCustomMode && <Check className="h-3.5 w-3.5 text-[#D93829] shrink-0" />}
+              {isCustomMode && <Check className="h-3.5 w-3.5 text-red-400 shrink-0" />}
             </button>
 
             {/* Standard Filtered Roles */}
@@ -168,13 +168,13 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
                     }`}
                   >
                     <span>{role}</span>
-                    {isSelected && <Check className="h-3.5 w-3.5 text-[#D93829] shrink-0" />}
+                    {isSelected && <Check className="h-3.5 w-3.5 text-red-400 shrink-0" />}
                   </button>
                 );
               })
             ) : (
               <div className="px-3 py-3 text-center text-xs text-stone-400">
-                No standard match. Choose <span className="text-[#D93829] font-medium">&quot;Other&quot;</span> above to specify your custom role.
+                No standard match. Choose <span className="text-red-400 font-medium">&quot;Other&quot;</span> above to specify your custom role.
               </div>
             )}
           </div>
@@ -186,7 +186,7 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
         <div className="relative pt-1 animate-in fade-in-50 slide-in-from-top-1">
           <div className="flex items-center justify-between mb-1">
             <span className="text-[11px] font-medium text-stone-300 flex items-center gap-1">
-              <PenLine className="h-3 w-3 text-[#D93829]" />
+              <PenLine className="h-3 w-3 text-red-400" />
               Custom role name:
             </span>
             <button
@@ -196,7 +196,7 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
                 onChange('');
                 setIsOpen(true);
               }}
-              className="text-[11px] text-stone-500 hover:text-stone-300 transition-colors"
+              className="text-[11px] text-stone-400 hover:text-stone-300 transition-colors"
             >
               Choose standard role
             </button>
@@ -207,7 +207,7 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder="e.g. Distributed Systems Engineer"
-            className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-500 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+            className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
           />
         </div>
       )}

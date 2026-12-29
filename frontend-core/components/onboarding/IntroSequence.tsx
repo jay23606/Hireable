@@ -466,7 +466,7 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                       <div className="space-y-2">
                         <div className="flex items-center justify-between rounded-lg border border-[#382D2A] bg-[#28201E]/60 p-2 text-xs">
                           <span className="flex items-center gap-2 text-stone-200">
-                            <FileText className="h-3.5 w-3.5 text-[#D93829]" /> Resume (PDF / DOCX)
+                            <FileText className="h-3.5 w-3.5 text-red-400" /> Resume (PDF / DOCX)
                           </span>
                           <span className="font-mono text-[10px] text-stone-400">ATS Verified</span>
                         </div>
@@ -502,7 +502,7 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                         <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400 font-semibold flex items-center gap-1.5">
                           <Sliders className="h-3 w-3 text-[#EA580C]" /> Calibrate Target Track
                         </span>
-                        <span className="font-mono text-[10px] text-[#D93829] font-bold">
+                        <span className="font-mono text-[10px] text-red-400 font-bold">
                           ACTIVE STATE
                         </span>
                       </div>
@@ -543,7 +543,7 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                             value={customRoleInput}
                             onChange={(e) => setCustomRoleInput(e.target.value)}
                             placeholder="Enter custom target role..."
-                            className="flex-1 rounded-lg border border-[#382D2A] bg-[#28201E] px-3 py-1.5 text-xs text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none"
+                            className="flex-1 rounded-lg border border-[#382D2A] bg-[#28201E] px-3 py-1.5 text-xs text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none"
                           />
                           <button
                             type="button"
@@ -563,7 +563,7 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                       <div className="rounded-lg border border-[#D93829]/40 bg-[#D93829]/10 p-2.5 text-xs">
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-stone-100 flex items-center gap-1.5 truncate">
-                            <Target className="h-3.5 w-3.5 text-[#D93829] shrink-0" />
+                            <Target className="h-3.5 w-3.5 text-red-400 shrink-0" />
                             <span className="truncate">{activeRoleConfig.title}</span>
                           </span>
                           <span className="shrink-0 rounded bg-[#D93829] px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
@@ -602,7 +602,7 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                         <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400 font-semibold">
                           Evaluation Flow
                         </span>
-                        <span className="font-mono text-[10px] text-[#D93829] font-bold">
+                        <span className="font-mono text-[10px] text-red-400 font-bold">
                           2 Rounds
                         </span>
                       </div>
@@ -656,9 +656,9 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                         <div className="rounded-lg border border-[#382D2A] bg-[#28201E]/70 p-2.5 text-xs">
                           <div className="flex items-center justify-between">
                             <span className="flex items-center gap-2 font-semibold text-stone-200">
-                              <Code2 className="h-3.5 w-3.5 text-[#D93829]" /> Round 2: Coding IDE
+                              <Code2 className="h-3.5 w-3.5 text-red-400" /> Round 2: Coding IDE
                             </span>
-                            <span className="font-mono text-[10px] text-[#D93829]">Monaco IDE</span>
+                            <span className="font-mono text-[10px] text-red-400">Monaco IDE</span>
                           </div>
                           <p className="mt-1 text-[11px] text-stone-400">
                             Live problem solving, test suite &amp; complexity analysis
@@ -687,8 +687,8 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                           { label: 'Applied', count: 3, color: 'text-stone-300 border-[#382D2A]' },
                           { label: 'Shortlisted', count: 2, color: 'text-[#F59E0B] border-[#F59E0B]/30' },
                           { label: 'Interview', count: 1, color: 'text-[#EA580C] border-[#EA580C]/30' },
-                          { label: 'Offer', count: 1, color: 'text-[#D93829] border-[#D93829]/30' },
-                          { label: 'Rejected', count: 0, color: 'text-stone-500 border-[#382D2A]' },
+                          { label: 'Offer', count: 1, color: 'text-red-400 border-[#D93829]/30' },
+                          { label: 'Rejected', count: 0, color: 'text-stone-400 border-[#382D2A]' },
                         ].map((col) => (
                           <div
                             key={col.label}
@@ -714,7 +714,7 @@ export function IntroSequence({ open = true, onClose }: IntroSequenceProps) {
                         <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400 font-semibold">
                           Readiness Allowance
                         </span>
-                        <span className="font-mono text-[10px] text-[#D93829] font-bold">
+                        <span className="font-mono text-[10px] text-red-400 font-bold">
                           Ready to Launch
                         </span>
                       </div>

@@ -83,7 +83,7 @@ export function ProtectedRoute({
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#1a1310] px-4 text-stone-200">
         <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-800 bg-[#28201E]">
-          <ShieldAlert className="h-6 w-6 text-[#D93829]" />
+          <ShieldAlert className="h-6 w-6 text-red-400" />
         </div>
         <div className="space-y-1 text-center">
           <h1 className="text-lg font-bold text-stone-100">Access denied</h1>

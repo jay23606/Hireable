@@ -71,10 +71,10 @@ function renderStatusIcon(status: AnalysisPillarState['status']) {
     case 'cancelled':
       return <Ban className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />;
     case 'skipped':
-      return <MinusCircle className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />;
+      return <MinusCircle className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />;
     case 'queued':
     case 'idle':
-      return <Clock className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />;
+      return <Clock className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />;
   }
 }
 
@@ -153,7 +153,7 @@ export function AnalysisProgressPanel({
                   {item.score !== null ? `${Math.round(item.score)}/100` : item.status === 'running' ? 'Pending…' : '—'}
                 </span>
                 {item.durationMs !== null && (
-                  <span className="font-mono text-[10px] text-stone-500">
+                  <span className="font-mono text-[10px] text-stone-400">
                     {Math.round(item.durationMs)} ms
                   </span>
                 )}

@@ -41,7 +41,7 @@ export function SignupPdfDropzone({
         <label htmlFor={inputId} className="text-xs font-medium text-stone-300">
           {label}
         </label>
-        <span className="font-mono text-xs text-stone-500">{fileTypeLabel}</span>
+        <span className="font-mono text-xs text-stone-400">{fileTypeLabel}</span>
       </div>
       <button
         type="button"
@@ -66,7 +66,7 @@ export function SignupPdfDropzone({
       >
         {hasDocument ? (
           <span className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-[#D93829]">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-red-400">
               <FileCheck2 className="h-4 w-4" aria-hidden="true" />
             </span>
             <span>

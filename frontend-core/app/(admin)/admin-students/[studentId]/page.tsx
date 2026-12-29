@@ -236,7 +236,7 @@ export default async function AdminStudentProfilePage({ params }: AdminStudentPr
             <ExternalProfileLink key={link.label} href={link.href} label={link.label} />
           ))}
           {profileLinks.length === 0 && (
-            <p className="text-xs text-stone-500">No external profiles provided.</p>
+            <p className="text-xs text-stone-400">No external profiles provided.</p>
           )}
         </div>
       </section>
@@ -252,7 +252,7 @@ export default async function AdminStudentProfilePage({ params }: AdminStudentPr
                   {skill}
                 </span>
               ))}
-              {profile.skills.length === 0 && <p className="text-xs text-stone-500">No skills provided.</p>}
+              {profile.skills.length === 0 && <p className="text-xs text-stone-400">No skills provided.</p>}
             </div>
             {profile.targetLocations.length > 0 && (
               <p className="mt-4 text-xs text-stone-400">
@@ -284,7 +284,7 @@ export default async function AdminStudentProfilePage({ params }: AdminStudentPr
                   </div>
                 </article>
               ))}
-              {profile.projects.length === 0 && <p className="text-xs text-stone-500">No projects provided.</p>}
+              {profile.projects.length === 0 && <p className="text-xs text-stone-400">No projects provided.</p>}
             </div>
           </section>
 
@@ -306,7 +306,7 @@ export default async function AdminStudentProfilePage({ params }: AdminStudentPr
                   <span className="font-mono text-sm font-bold text-stone-100">{Math.round(score.score)}/100</span>
                 </div>
               ))}
-              {profile.scores.length === 0 && <p className="text-xs text-stone-500">No readiness scores available.</p>}
+              {profile.scores.length === 0 && <p className="text-xs text-stone-400">No readiness scores available.</p>}
             </div>
           </section>
 
@@ -319,10 +319,10 @@ export default async function AdminStudentProfilePage({ params }: AdminStudentPr
               ].map((document) => (
                 <div key={document.label} className="flex items-center justify-between rounded-lg border border-stone-800 bg-stone-950/60 px-3 py-2.5">
                   <span className="inline-flex items-center gap-2 text-xs text-stone-300">
-                    <FileCheck2 className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+                    <FileCheck2 className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
                     {document.label}
                   </span>
-                  <span className={document.available ? 'text-xs text-orange-400' : 'text-xs text-stone-500'}>
+                  <span className={document.available ? 'text-xs text-orange-400' : 'text-xs text-stone-400'}>
                     {document.available ? 'Uploaded' : 'Not provided'}
                   </span>
                 </div>
@@ -333,9 +333,9 @@ export default async function AdminStudentProfilePage({ params }: AdminStudentPr
           <section className="rounded-xl border border-stone-800 bg-stone-900 p-5 shadow-md shadow-black/30">
             <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Profile metadata</p>
             <dl className="mt-4 space-y-3 text-xs">
-              <div className="flex justify-between gap-4"><dt className="text-stone-500">Onboarded</dt><dd className="text-right text-stone-300">{formatDate(profile.onboardingCompletedAt)}</dd></div>
-              <div className="flex justify-between gap-4"><dt className="text-stone-500">Created</dt><dd className="text-right text-stone-300">{formatDate(profile.createdAt)}</dd></div>
-              <div className="flex justify-between gap-4"><dt className="text-stone-500">Updated</dt><dd className="text-right text-stone-300">{formatDate(profile.updatedAt)}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-stone-400">Onboarded</dt><dd className="text-right text-stone-300">{formatDate(profile.onboardingCompletedAt)}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-stone-400">Created</dt><dd className="text-right text-stone-300">{formatDate(profile.createdAt)}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-stone-400">Updated</dt><dd className="text-right text-stone-300">{formatDate(profile.updatedAt)}</dd></div>
             </dl>
           </section>
         </div>

@@ -157,7 +157,7 @@ export default async function JobsPage() {
           </div>
 
           <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3 lg:min-w-56">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-stone-500">Calibrated for</p>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-stone-400">Calibrated for</p>
             <p className="mt-1 font-semibold text-stone-200">{profile?.targetRole || 'Your target role'}</p>
             <p className="mt-0.5 text-xs text-stone-400">
               {profile && profile.skills.length > 0

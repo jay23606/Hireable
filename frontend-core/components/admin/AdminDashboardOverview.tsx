@@ -94,7 +94,7 @@ export function AdminDashboardOverview({
             <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-orange-500/20 bg-orange-500/10 text-orange-400">
               <BriefcaseBusiness className="h-5 w-5" aria-hidden="true" />
             </div>
-            <ArrowRight className="h-4 w-4 text-stone-500 transition-transform group-hover:translate-x-1 group-hover:text-orange-400" aria-hidden="true" />
+            <ArrowRight className="h-4 w-4 text-stone-400 transition-transform group-hover:translate-x-1 group-hover:text-orange-400" aria-hidden="true" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-stone-100 transition-colors group-hover:text-orange-400">Job board</h2>
           <p className="mt-1 text-xs text-stone-400">
@@ -110,7 +110,7 @@ export function AdminDashboardOverview({
             <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-orange-500/20 bg-orange-500/10 text-orange-400">
               <Mic2 className="h-5 w-5" aria-hidden="true" />
             </div>
-            <ArrowRight className="h-4 w-4 text-stone-500 transition-transform group-hover:translate-x-1 group-hover:text-orange-400" aria-hidden="true" />
+            <ArrowRight className="h-4 w-4 text-stone-400 transition-transform group-hover:translate-x-1 group-hover:text-orange-400" aria-hidden="true" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-stone-100 transition-colors group-hover:text-orange-400">Viva reviews</h2>
           <p className="mt-1 text-xs text-stone-400">
@@ -145,7 +145,7 @@ export function AdminDashboardOverview({
           </p>
         ) : summary.recentJobs.length === 0 ? (
           <div className="mt-4 rounded-xl border border-dashed border-stone-800 px-4 py-10 text-center">
-            <BriefcaseBusiness className="mx-auto h-6 w-6 text-stone-500" aria-hidden="true" />
+            <BriefcaseBusiness className="mx-auto h-6 w-6 text-stone-400" aria-hidden="true" />
             <p className="mt-2 text-sm font-medium text-stone-200">No MSOT job postings yet</p>
             <p className="mt-1 text-xs text-stone-400">Publish your first role from the canonical job board.</p>
           </div>

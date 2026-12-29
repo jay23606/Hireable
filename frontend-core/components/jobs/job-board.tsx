@@ -53,7 +53,7 @@ export function JobBoard({ jobs, onApply, emptyMessage }: JobBoardProps) {
             )}
           </div>
           <p className="mt-2.5 flex items-center text-xs text-stone-400">
-            <MapPin className="mr-1.5 h-3.5 w-3.5 text-stone-500" />
+            <MapPin className="mr-1.5 h-3.5 w-3.5 text-stone-400" />
             {job.location || 'Unspecified location'}
           </p>
           <p className="mt-3 line-clamp-3 flex-1 text-xs leading-relaxed text-stone-300">
@@ -67,7 +67,7 @@ export function JobBoard({ jobs, onApply, emptyMessage }: JobBoardProps) {
             ))}
           </div>
           <div className="mt-5 flex items-center justify-between border-t border-stone-800/80 pt-3">
-            <span className="font-mono text-xs uppercase tracking-wider text-stone-500">
+            <span className="font-mono text-xs uppercase tracking-wider text-stone-400">
               {job.source ?? 'Partner role'}
             </span>
             <Button

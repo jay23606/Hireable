@@ -122,7 +122,7 @@ function ResetPasswordContent() {
       <div className="w-full max-w-md rounded-2xl border border-stone-800 bg-[#28201E] p-7 shadow-lg shadow-black/50 sm:p-9">
         <div className="mb-6">
           <div className="inline-flex items-center gap-1.5 rounded border border-stone-700 bg-stone-800 px-2.5 py-0.5 font-mono text-xs uppercase tracking-wider text-stone-300">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#D93829]" />
+            <ShieldCheck className="h-3.5 w-3.5 text-red-400" />
             <span>Password Recovery</span>
           </div>
           <h1 className="mt-3 font-[var(--font-display)] text-2xl font-bold tracking-tight text-stone-100">
@@ -200,15 +200,15 @@ function ResetPasswordContent() {
                   required
                   minLength={MIN_PASSWORD_LENGTH}
                   autoComplete="new-password"
-                  className="h-11 w-full rounded-lg border border-stone-800 bg-stone-900/90 px-3.5 pl-10 pr-10 text-sm text-stone-100 outline-none transition-colors placeholder:text-stone-500 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+                  className="h-11 w-full rounded-lg border border-stone-800 bg-stone-900/90 px-3.5 pl-10 pr-10 text-sm text-stone-100 outline-none transition-colors placeholder:text-stone-400 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
                   placeholder="••••••••"
                 />
-                <Lock className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-stone-500" />
+                <Lock className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-stone-400" />
                 <button
                   type="button"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-3.5 top-3.5 text-stone-500 hover:text-stone-300"
+                  className="absolute right-3.5 top-3.5 text-stone-400 hover:text-stone-300"
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -232,10 +232,10 @@ function ResetPasswordContent() {
                   required
                   minLength={MIN_PASSWORD_LENGTH}
                   autoComplete="new-password"
-                  className="h-11 w-full rounded-lg border border-stone-800 bg-stone-900/90 px-3.5 pl-10 text-sm text-stone-100 outline-none transition-colors placeholder:text-stone-500 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
+                  className="h-11 w-full rounded-lg border border-stone-800 bg-stone-900/90 px-3.5 pl-10 text-sm text-stone-100 outline-none transition-colors placeholder:text-stone-400 focus:border-[#D93829] focus:ring-1 focus:ring-[#D93829]"
                   placeholder="••••••••"
                 />
-                <Lock className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-stone-500" />
+                <Lock className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-stone-400" />
               </div>
             </div>
 

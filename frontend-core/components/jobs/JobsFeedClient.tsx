@@ -137,7 +137,7 @@ function JobCard({ job }: JobCardProps) {
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-stone-100">{job.company}</p>
-            <p className="mt-0.5 truncate font-mono text-[10px] uppercase tracking-wider text-stone-500">
+            <p className="mt-0.5 truncate font-mono text-[10px] uppercase tracking-wider text-stone-400">
               {job.is_msot_post ? 'MSOT placement office' : job.source || 'Verified ATS'}
             </p>
           </div>
@@ -187,13 +187,13 @@ function JobCard({ job }: JobCardProps) {
             </span>
           );
         }) : (
-          <span className="text-xs text-stone-500">Skills supplied after opening the role</span>
+          <span className="text-xs text-stone-400">Skills supplied after opening the role</span>
         )}
       </div>
 
       <div className="mt-auto border-t border-stone-800/80 pt-4">
         <div className="flex items-start gap-2">
-          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D93829]" aria-hidden="true" />
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" aria-hidden="true" />
           <p className="line-clamp-2 text-xs leading-relaxed text-stone-400">
             {displayMatchReason}
           </p>
@@ -221,7 +221,7 @@ function JobCard({ job }: JobCardProps) {
             href={`/dashboard/interview?role=${encodeURIComponent(job.title)}&company=${encodeURIComponent(job.company)}&skills=${encodeURIComponent(job.required_skills.join(','))}&jobId=${encodeURIComponent(job.id)}`}
             className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800/90 px-3.5 py-2.5 text-xs font-semibold text-stone-200 transition-colors hover:bg-stone-700 hover:text-white"
           >
-            <Mic2 className="h-3.5 w-3.5 text-[#D93829]" aria-hidden="true" />
+            <Mic2 className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
             Practice Interview
           </Link>
         </div>
@@ -285,7 +285,7 @@ export function JobsFeedClient({ profile, initialJobs, initialError }: JobsFeedC
       {isDiscovering && jobs.length === 0 ? (
         <Card className="mt-6 rounded-2xl border border-stone-800 bg-[#28201E] shadow-none">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-[#D93829]" aria-hidden="true" />
+            <Loader2 className="h-8 w-8 animate-spin text-red-400" aria-hidden="true" />
             <h3 className="mt-4 text-base font-semibold text-stone-100">Fetching tailored opportunities...</h3>
             <p className="mt-1 max-w-md text-xs text-stone-400 leading-relaxed">
               Scanning live ATS feeds and calibrating roles for your candidate profile.
@@ -296,11 +296,11 @@ export function JobsFeedClient({ profile, initialJobs, initialError }: JobsFeedC
         <section className="mt-6" aria-labelledby="matches-heading">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-stone-500">Ranked by relevance</p>
+              <p className="font-mono text-[10px] uppercase tracking-wider text-stone-400">Ranked by relevance</p>
               <h2 id="matches-heading" className="mt-0.5 text-lg font-bold text-stone-100">Best opportunities for you</h2>
             </div>
             <div className="flex items-center gap-3">
-              <p className="font-mono text-xs text-stone-500">{jobs.length} published {jobs.length === 1 ? 'role' : 'roles'}</p>
+              <p className="font-mono text-xs text-stone-400">{jobs.length} published {jobs.length === 1 ? 'role' : 'roles'}</p>
               <Button
                 variant="outline"
                 size="sm"

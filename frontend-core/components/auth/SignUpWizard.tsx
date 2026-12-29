@@ -404,7 +404,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
       {/* Header */}
       <div className="mb-6">
         <div className="inline-flex items-center gap-1.5 rounded border border-stone-700 bg-stone-800 px-2.5 py-0.5 font-mono text-xs uppercase tracking-wider text-stone-300">
-          <ShieldCheck className="h-3.5 w-3.5 text-[#D93829]" />
+          <ShieldCheck className="h-3.5 w-3.5 text-red-400" />
           <span>Candidate Onboarding</span>
         </div>
         <h2 className="mt-3 font-[var(--font-display)] text-2xl font-bold tracking-tight text-stone-100 sm:text-3xl">
@@ -421,7 +421,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
           type="button"
           onClick={() => setStep(1)}
           className={`flex items-center gap-2 text-xs font-medium transition-colors ${
-            step === 1 ? 'text-[#D93829]' : 'text-stone-400 hover:text-stone-200'
+            step === 1 ? 'text-red-400' : 'text-stone-400 hover:text-stone-200'
           }`}
         >
           <span
@@ -448,14 +448,14 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
             }
           }}
           className={`flex items-center gap-2 text-xs font-medium transition-colors ${
-            step === 2 ? 'text-[#D93829]' : 'text-stone-500 hover:text-stone-300'
+            step === 2 ? 'text-red-400' : 'text-stone-400 hover:text-stone-300'
           }`}
         >
           <span
             className={`grid h-6 w-6 place-items-center rounded-full text-xs font-bold ${
               step === 2
                 ? 'bg-[#D93829] text-white'
-                : 'border border-stone-700 bg-stone-900 text-stone-500'
+                : 'border border-stone-700 bg-stone-900 text-stone-400'
             }`}
           >
             2
@@ -471,10 +471,10 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
             {/* Full Name */}
             <div>
               <label htmlFor="signup-name" className="block text-xs font-semibold text-stone-300 mb-1.5">
-                Full Name <span className="text-[#D93829]">*</span>
+                Full Name <span className="text-red-400">*</span>
               </label>
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <User className="h-4 w-4" />
                 </span>
                 <input
@@ -484,7 +484,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="e.g., Alex Johnson"
-                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                 />
               </div>
             </div>
@@ -492,10 +492,10 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
             {/* Email Address */}
             <div>
               <label htmlFor="signup-email" className="block text-xs font-semibold text-stone-300 mb-1.5">
-                Email Address <span className="text-[#D93829]">*</span>
+                Email Address <span className="text-red-400">*</span>
               </label>
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <Mail className="h-4 w-4" />
                 </span>
                 <input
@@ -505,7 +505,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="candidate@university.edu"
-                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                 />
               </div>
             </div>
@@ -513,10 +513,10 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
             {/* Password */}
             <div>
               <label htmlFor="signup-password" className="block text-xs font-semibold text-stone-300 mb-1.5">
-                Password (8+ characters) <span className="text-[#D93829]">*</span>
+                Password (8+ characters) <span className="text-red-400">*</span>
               </label>
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <Lock className="h-4 w-4" />
                 </span>
                 <input
@@ -527,12 +527,12 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Create secure password"
-                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-10 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-10 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-stone-500 hover:text-stone-300"
+                  className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-stone-400 hover:text-stone-300"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -543,10 +543,10 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
             {/* Target Role */}
             <div>
               <label htmlFor="signup-role" className="block text-xs font-semibold text-stone-300 mb-1.5">
-                Target Role <span className="text-[#D93829]">*</span>
+                Target Role <span className="text-red-400">*</span>
               </label>
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <Briefcase className="h-4 w-4" />
                 </span>
                 <select
@@ -571,7 +571,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                     value={customRole}
                     onChange={(e) => setCustomRole(e.target.value)}
                     placeholder="Enter your exact target job title (e.g., Embedded Systems Engineer)"
-                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                   />
                 </div>
               )}
@@ -638,7 +638,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                     <button
                       type="button"
                       onClick={() => setResumeFile(null)}
-                      className="rounded-lg p-1 text-stone-500 hover:bg-stone-800 hover:text-stone-300"
+                      className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-300"
                       aria-label="Remove resume"
                     >
                       <X className="h-4 w-4" />
@@ -692,7 +692,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
               </div>
 
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <Linkedin className="h-4 w-4" />
                 </span>
                 <input
@@ -701,7 +701,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                   value={linkedinUrl}
                   onChange={(e) => setLinkedinUrl(e.target.value)}
                   placeholder="https://linkedin.com/in/username"
-                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                 />
               </div>
 
@@ -727,7 +727,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                       <button
                         type="button"
                         onClick={() => setLinkedinFile(null)}
-                        className="p-1 text-stone-500 hover:text-stone-300"
+                        className="p-1 text-stone-400 hover:text-stone-300"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -752,7 +752,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                 GitHub Profile
               </label>
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <Github className="h-4 w-4" />
                 </span>
                 <input
@@ -761,7 +761,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                   value={github}
                   onChange={(e) => setGithub(e.target.value)}
                   placeholder="https://github.com/username or @username"
-                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                 />
               </div>
             </div>
@@ -772,7 +772,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                 LeetCode Profile
               </label>
               <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-500">
+                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-stone-400">
                   <Code2 className="h-4 w-4" />
                 </span>
                 <input
@@ -781,7 +781,7 @@ export function SignUpWizard({ onToggleLogin = () => {}, onToggleStaff = () => {
                   value={leetcodeUrl}
                   onChange={(e) => setLeetcodeUrl(e.target.value)}
                   placeholder="https://leetcode.com/u/username"
-                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-500 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 py-2.5 pl-10 pr-3.5 text-xs sm:text-sm text-stone-100 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
                 />
               </div>
             </div>

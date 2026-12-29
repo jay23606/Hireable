@@ -198,7 +198,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
   if (!isHydrated) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="font-mono text-xs text-stone-500">Loading results...</div>
+        <div className="font-mono text-xs text-stone-400">Loading results...</div>
       </div>
     );
   }
@@ -206,7 +206,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
   if (!session || !session.feedback) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
-        <AlertCircle className="h-8 w-8 text-stone-500" />
+        <AlertCircle className="h-8 w-8 text-stone-400" />
         <p className="text-sm text-stone-400">Results not available.</p>
         <Button
           variant="outline"
@@ -241,7 +241,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
       <div className="flex items-center justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-5 w-5 text-[#D93829]" />
+            <CheckCircle2 className="h-5 w-5 text-red-400" />
             <h1 className="text-2xl font-bold text-stone-100">Interview complete</h1>
           </div>
           <p className="text-xs text-stone-400">
@@ -272,7 +272,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
                 </svg>
                 <span className="absolute font-mono text-3xl font-bold text-stone-100">{feedback.overallScore}</span>
               </div>
-              <span className="mt-2 font-mono text-[10px] uppercase tracking-wider text-stone-500">Overall score</span>
+              <span className="mt-2 font-mono text-[10px] uppercase tracking-wider text-stone-400">Overall score</span>
             </div>
             <div className="flex-1 md:ml-8">
               <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
@@ -332,7 +332,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
         <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
           <CardHeader>
             <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-orange-600" />
+              <TrendingUp className="h-4 w-4 text-orange-400" />
               <CardTitle className="text-sm font-semibold text-stone-200">Strengths</CardTitle>
             </div>
           </CardHeader>
@@ -349,7 +349,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
         <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
           <CardHeader>
             <div className="flex items-center gap-2">
-              <Target className="h-4 w-4 text-[#D93829]" />
+              <Target className="h-4 w-4 text-red-400" />
               <CardTitle className="text-sm font-semibold text-stone-200">Areas to improve</CardTitle>
             </div>
           </CardHeader>
@@ -412,15 +412,15 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
                     <p className="text-xs font-medium text-stone-200">{question?.questionText}</p>
                   </div>
                   <div className="flex flex-col items-end shrink-0">
-                    <span className={`font-mono text-base font-bold ${qf.score >= 70 ? 'text-red-600' : qf.score >= 50 ? 'text-amber-500' : 'text-stone-400'}`}>
+                    <span className={`font-mono text-base font-bold ${qf.score >= 70 ? 'text-emerald-400' : qf.score >= 50 ? 'text-amber-500' : 'text-stone-400'}`}>
                       {qf.score}
                     </span>
-                    <span className="font-mono text-[10px] text-stone-500">score</span>
+                    <span className="font-mono text-[10px] text-stone-400">score</span>
                   </div>
                 </div>
                 {showAnswers && (
                   <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950 p-3">
-                    <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">Your answer</div>
+                    <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">Your answer</div>
                     <p className="text-xs text-stone-300">{answer?.answerText || 'No answer submitted'}</p>
                   </div>
                 )}
@@ -429,9 +429,9 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
                   <div>Clarity: <span className="font-mono font-medium text-stone-200">{qf.answerClarity}</span></div>
                   <div>Communication: <span className="font-mono font-medium text-stone-200">{qf.communicationQuality}</span></div>
                 </div>
-                {qf.strengths.length > 0 && <div className="text-xs"><span className="text-orange-600 font-medium">Strengths: </span><span className="text-stone-400">{qf.strengths.join(', ')}</span></div>}
+                {qf.strengths.length > 0 && <div className="text-xs"><span className="text-emerald-400 font-medium">Strengths: </span><span className="text-stone-400">{qf.strengths.join(', ')}</span></div>}
                 {qf.weaknesses.length > 0 && <div className="text-xs"><span className="text-amber-500 font-medium">Weaknesses: </span><span className="text-stone-400">{qf.weaknesses.join(', ')}</span></div>}
-                {qf.missingConcepts.length > 0 && <div className="text-xs"><span className="text-red-600 font-medium">Missing: </span><span className="text-stone-400">{qf.missingConcepts.join(', ')}</span></div>}
+                {qf.missingConcepts.length > 0 && <div className="text-xs"><span className="text-red-400 font-medium">Missing: </span><span className="text-stone-400">{qf.missingConcepts.join(', ')}</span></div>}
                 {qf.suggestedImprovements.length > 0 && <div className="text-xs"><span className="text-stone-400 font-medium">Suggested: </span><span className="text-stone-400">{qf.suggestedImprovements.join(', ')}</span></div>}
               </div>
             );
@@ -509,7 +509,7 @@ function LiveKitResultsView({
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="font-mono text-xs text-stone-500">Loading results...</div>
+        <div className="font-mono text-xs text-stone-400">Loading results...</div>
       </div>
     );
   }
@@ -517,7 +517,7 @@ function LiveKitResultsView({
   if (!results) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
-        <AlertCircle className="h-8 w-8 text-stone-500" />
+        <AlertCircle className="h-8 w-8 text-stone-400" />
         <p className="text-sm font-semibold text-stone-200">Results not yet available</p>
         <p className="text-xs text-stone-400 max-w-md text-center">
           The interview worker is still processing your session. Please check back shortly,
@@ -564,7 +564,7 @@ function LiveKitResultsView({
       <div className="flex items-center justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-5 w-5 text-[#D93829]" />
+            <CheckCircle2 className="h-5 w-5 text-red-400" />
             <h1 className="text-2xl font-bold text-stone-100">
               {round2Completed ? 'Comprehensive Placement Assessment Complete' : 'Round 1 Viva Complete'}
             </h1>
@@ -613,7 +613,7 @@ function LiveKitResultsView({
               <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-600/20 text-red-600">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-600/20 text-red-400">
                       <Radio className="h-4 w-4" />
                     </div>
                     <div>
@@ -706,13 +706,13 @@ function LiveKitResultsView({
                 </svg>
                 <span className="absolute font-mono text-3xl font-bold text-stone-100">{results.finalScore}</span>
               </div>
-              <span className="mt-2 font-mono text-[10px] uppercase tracking-wider text-stone-500">Final score</span>
+              <span className="mt-2 font-mono text-[10px] uppercase tracking-wider text-stone-400">Final score</span>
             </div>
             <div className="flex-1 md:ml-8 space-y-3">
               <div className="flex items-center gap-2 text-xs">
-                <Award className="h-4 w-4 text-[#D93829]" />
+                <Award className="h-4 w-4 text-red-400" />
                 <span className="font-medium text-stone-300">Readiness delta: </span>
-                <span className={`font-mono font-bold ${results.overallReadinessDelta >= 0 ? 'text-orange-600' : 'text-amber-500'}`}>
+                <span className={`font-mono font-bold ${results.overallReadinessDelta >= 0 ? 'text-emerald-400' : 'text-amber-500'}`}>
                   {results.overallReadinessDelta >= 0 ? '+' : ''}{results.overallReadinessDelta}
                 </span>
               </div>
@@ -784,18 +784,18 @@ function LiveKitResultsView({
             <div key={i} className="rounded-xl border border-stone-800 bg-stone-900/60 p-4 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-0.5">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-500">Category {i + 1}</span>
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">Category {i + 1}</span>
                   <p className="text-xs font-semibold text-stone-200">{cs.category}</p>
                 </div>
                 <div className="flex flex-col items-end shrink-0">
-                  <span className={`font-mono text-base font-bold ${cs.score >= cs.benchmark ? 'text-red-600' : 'text-amber-500'}`}>
+                  <span className={`font-mono text-base font-bold ${cs.score >= cs.benchmark ? 'text-emerald-400' : 'text-amber-500'}`}>
                     {cs.score}
                   </span>
-                  <span className="font-mono text-[10px] text-stone-500">benchmark: {cs.benchmark}</span>
+                  <span className="font-mono text-[10px] text-stone-400">benchmark: {cs.benchmark}</span>
                 </div>
               </div>
               {cs.strengths.length > 0 && (
-                <div className="text-xs"><span className="text-orange-600 font-medium">Strengths: </span><span className="text-stone-400">{cs.strengths.join(', ')}</span></div>
+                <div className="text-xs"><span className="text-emerald-400 font-medium">Strengths: </span><span className="text-stone-400">{cs.strengths.join(', ')}</span></div>
               )}
               {cs.critiques.length > 0 && (
                 <div className="text-xs"><span className="text-amber-500 font-medium">Critiques: </span><span className="text-stone-400">{cs.critiques.join(', ')}</span></div>
@@ -810,7 +810,7 @@ function LiveKitResultsView({
         <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
           <CardHeader>
             <div className="flex items-center gap-2">
-              <Wrench className="h-4 w-4 text-[#D93829]" />
+              <Wrench className="h-4 w-4 text-red-400" />
               <CardTitle className="text-sm font-semibold text-stone-200">Suggested improvements</CardTitle>
             </div>
             <CardDescription className="text-xs text-stone-400">Specific changes to improve your readiness</CardDescription>
@@ -834,7 +834,7 @@ function LiveKitResultsView({
       <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Code2 className="h-4 w-4 text-[#D93829]" />
+            <Code2 className="h-4 w-4 text-red-400" />
             <CardTitle className="text-sm font-semibold text-stone-200">Completed code snapshot</CardTitle>
           </div>
           <CardDescription className="text-xs text-stone-400">The final Round 2 submission retained with this interview.</CardDescription>
@@ -845,7 +845,7 @@ function LiveKitResultsView({
               <code>{codeHistory}</code>
             </pre>
           ) : (
-            <p className="rounded-xl border border-dashed border-stone-800 px-4 py-8 text-center text-xs text-stone-500">
+            <p className="rounded-xl border border-dashed border-stone-800 px-4 py-8 text-center text-xs text-stone-400">
               No Round 2 code snapshot was saved for this session.
             </p>
           )}
