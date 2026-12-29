@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { BreakdownMeter } from '@/components/readiness/breakdown-meter';
+import { AnalysisProgressPanel } from '@/components/profile/analysis-progress-panel';
+import { ANALYSIS_PILLAR_KEYS } from '@/lib/profile-analysis-stream';
 import { READINESS_CATEGORY_LABELS, readinessTier } from '@/lib/dashboard-readiness';
 import { useAuthStore } from '@/stores/auth-store';
 import { useProfileStore } from '@/stores/profile-store';
@@ -47,9 +49,20 @@ export default function ProfilePage() {
   const profile = useProfileStore((state) => state.profile);
   const readiness = useProfileStore((state) => state.readiness);
   const isAnalyzing = useProfileStore((state) => state.isAnalyzing);
+  const analysisStage = useProfileStore((state) => state.analysisStage ?? null);
+  const analysisMessage = useProfileStore((state) => state.analysisMessage ?? null);
+  const analysisPillars = useProfileStore((state) => state.analysisPillars ?? null);
   const hydrate = useProfileStore((state) => state.hydrate);
   const analyze = useProfileStore((state) => state.analyze);
+  const cancelAnalysis = useProfileStore((state) => state.cancelAnalysis);
   const candidate = profile ?? user;
+  const hasAnalysisPillarError = Boolean(
+    analysisPillars && ANALYSIS_PILLAR_KEYS.some((key) => analysisPillars[key].status === 'error'),
+  );
+  const showAnalysisProgress = Boolean(
+    analysisPillars &&
+      (isAnalyzing || analysisStage === 'cancelled' || analysisStage === 'error' || hasAnalysisPillarError),
+  );
 
   const [displayName, setDisplayName] = useState('');
   const [targetRole, setTargetRole] = useState('Full-Stack Software Engineer');
@@ -166,6 +179,8 @@ export default function ProfilePage() {
       const recalculated = await analyze(user.id);
       if (recalculated) {
         toast.success(`${kind === 'resume' ? 'Resume' : 'LinkedIn document'} updated and scores recalculated.`);
+      } else if (useProfileStore.getState().analysisStage === 'cancelled') {
+        toast.info('Analysis cancelled. Previously saved scores remain unchanged.');
       } else {
         toast.warning('The document was saved, but score recalculation failed. Use Re-Evaluate after checking the analysis service.');
       }
@@ -260,6 +275,8 @@ export default function ProfilePage() {
         } else {
           toast.success('Information updated and scores recalculated.');
         }
+      } else if (useProfileStore.getState().analysisStage === 'cancelled') {
+        toast.info('Analysis cancelled. Previously saved scores remain unchanged.');
       } else {
         toast.warning('Information was saved, but score recalculation failed. Use Re-Evaluate after checking the analysis service.');
       }
@@ -635,6 +652,8 @@ export default function ProfilePage() {
         } else {
           toast.success('Profile updated and scores recalculated.');
         }
+      } else if (useProfileStore.getState().analysisStage === 'cancelled') {
+        toast.info('Analysis cancelled. Previously saved scores remain unchanged.');
       } else {
         toast.warning('Profile saved, but score recalculation failed. Use Re-Evaluate after checking the analysis service.');
       }
@@ -751,11 +770,14 @@ export default function ProfilePage() {
             <BreakdownMeter key={key} label={label} value={readiness?.breakdown[key]} />
           ))}
         </div>
-        {isAnalyzing && (
-          <p className="mt-5 inline-flex items-center gap-2 text-xs text-stone-300" role="status">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-500" aria-hidden="true" />
-            Recalculating and saving updated scores…
-          </p>
+        {showAnalysisProgress && analysisPillars && (
+          <AnalysisProgressPanel
+            stage={analysisStage}
+            message={analysisMessage}
+            pillars={analysisPillars}
+            isAnalyzing={isAnalyzing}
+            onCancel={cancelAnalysis}
+          />
         )}
       </section>
 

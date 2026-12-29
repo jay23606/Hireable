@@ -8,6 +8,16 @@ import {
   type LeetCodeStats,
 } from '@/lib/leetcode';
 import { sanitizeUsername } from '@/lib/onboarding';
+import {
+  createIdlePillarState,
+  encodeNdjsonEvent,
+  isAnalysisPillarKey,
+  isStreamRequested,
+  type AnalysisPillarKey,
+  type AnalysisPillarStatus,
+  type AnalysisPillarsMap,
+  type ProfileAnalysisStreamEvent,
+} from '@/lib/profile-analysis-stream';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -232,6 +242,7 @@ async function computeCodingPracticeScore(
   admin: ReturnType<typeof createAdminClient>,
   currentCodingScore: number,
   existingReview?: unknown,
+  skipExternalFallback = false,
 ): Promise<{ score: number; review: LeetCodeStats | null }> {
   let score = 0;
   let review = normalizeLeetCodeStats(existingReview, leetcodeUrl ? extractLeetcodeUsername(leetcodeUrl) : '');
@@ -239,7 +250,7 @@ async function computeCodingPracticeScore(
   // 1. Fetch live LeetCode stats via microservice or direct public GraphQL / mirror
   if (leetcodeUrl && leetcodeUrl.trim().length > 0) {
     const username = extractLeetcodeUsername(leetcodeUrl);
-    if (username) {
+    if (username && !skipExternalFallback) {
       // If we don't have a verified review with solved problems, reach out to the microservice
       if (!review || !review.exists || (review.total_solved === 0 && review.score === 0)) {
         try {
@@ -497,6 +508,1003 @@ async function fetchCurrentScores(
   return scores;
 }
 
+function resolveInternalServiceToken(): string {
+  return (
+    process.env.INTERNAL_SERVICE_SECRET ||
+    process.env.INTERNAL_SERVICE_KEY ||
+    process.env.PROFILE_REVIEW_SERVICE_TOKEN ||
+    process.env.AUTOMATION_SERVICE_TOKEN ||
+    ''
+  ).trim();
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof DOMException && error.name === 'AbortError') return true;
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function readUpstreamAuthError(url: string, statusCode: number, payload: unknown): Error {
+  const detail =
+    isRecord(payload) && 'detail' in payload
+      ? String(payload.detail)
+      : `${statusCode}`;
+  let origin = url;
+  try { origin = new URL(url).origin; } catch {}
+
+  if (detail.includes('Invalid service token')) {
+    return new Error(
+      `Service request rejected: Upstream microservice (${origin}) reported "Invalid service token". Verify that INTERNAL_SERVICE_SECRET or INTERNAL_SERVICE_KEY in your microservice deployment matches Vercel.`
+    );
+  }
+  if (detail.includes('Service authentication secret is not configured')) {
+    return new Error(
+      `Service authentication secret is not configured on the microservice (${origin}). Please set INTERNAL_SERVICE_KEY or INTERNAL_SERVICE_SECRET in your backend deployment environment variables (e.g., on Render).`
+    );
+  }
+  return new Error(`Service request failed: ${detail}`);
+}
+
+interface DownloadedDocuments {
+  validResumePath: string | null;
+  resumeBlob: Blob | null;
+  resumeAnalysisError: string | null;
+  linkedinDownloadData: Blob | null;
+  linkedinAnalysisError: string | null;
+}
+
+async function downloadCandidateDocuments(
+  admin: ReturnType<typeof createAdminClient>,
+  studentId: string,
+  effectiveResumePath: string | undefined,
+  effectiveLinkedinPath: string | undefined,
+): Promise<DownloadedDocuments> {
+  const downloadResume = async (): Promise<Pick<DownloadedDocuments, 'validResumePath' | 'resumeBlob' | 'resumeAnalysisError'>> => {
+    let validResumePath: string | null = null;
+    let resumeBlob: Blob | null = null;
+    let resumeAnalysisError: string | null = null;
+    if (effectiveResumePath) {
+      try {
+        validResumePath = requireOwnedPath(effectiveResumePath, studentId, 'Resume');
+      } catch (pathErr) {
+        resumeAnalysisError = pathErr instanceof Error ? pathErr.message : 'Invalid resume path';
+      }
+    }
+    if (validResumePath) {
+      for (const bucket of ['candidate-documents', 'resumes']) {
+        try {
+          const resumeDownload = await admin.storage.from(bucket).download(validResumePath);
+          if (!resumeDownload.error && resumeDownload.data) {
+            resumeBlob = resumeDownload.data;
+            resumeAnalysisError = null;
+            break;
+          }
+          if (resumeDownload.error) {
+            resumeAnalysisError = `Resume could not be downloaded: ${resumeDownload.error.message}`;
+          }
+        } catch (dlErr) {
+          resumeAnalysisError = dlErr instanceof Error ? dlErr.message : 'Resume download failed';
+        }
+      }
+    }
+    return { validResumePath, resumeBlob, resumeAnalysisError };
+  };
+
+  const downloadLinkedin = async (): Promise<Pick<DownloadedDocuments, 'linkedinDownloadData' | 'linkedinAnalysisError'>> => {
+    let linkedinDownloadData: Blob | null = null;
+    let linkedinAnalysisError: string | null = null;
+    if (effectiveLinkedinPath) {
+      try {
+        const validLinkedinPath = requireOwnedPath(effectiveLinkedinPath, studentId, 'LinkedIn profile');
+        for (const bucket of ['candidate-documents', 'resumes']) {
+          const linkedinDownload = await admin.storage.from(bucket).download(validLinkedinPath);
+          if (!linkedinDownload.error && linkedinDownload.data) {
+            linkedinDownloadData = linkedinDownload.data;
+            linkedinAnalysisError = null;
+            break;
+          }
+          if (linkedinDownload.error) {
+            linkedinAnalysisError = `LinkedIn PDF could not be downloaded: ${linkedinDownload.error.message}`;
+          }
+        }
+      } catch (pathErr) {
+        linkedinAnalysisError = pathErr instanceof Error ? pathErr.message : 'Invalid LinkedIn document path';
+      }
+    }
+    return { linkedinDownloadData, linkedinAnalysisError };
+  };
+
+  const [resumeRes, linkedinRes] = await Promise.all([downloadResume(), downloadLinkedin()]);
+  return { ...resumeRes, ...linkedinRes };
+}
+
+function buildAnalysisFormData(
+  effectiveGithubUsername: string,
+  effectiveLeetcodeUrl: string,
+  forceRefresh: boolean,
+  docs: DownloadedDocuments,
+): FormData {
+  const form = new FormData();
+  form.append('github_username', effectiveGithubUsername);
+  form.append('leetcode_url', effectiveLeetcodeUrl);
+  form.append('force_refresh', String(forceRefresh));
+  if (docs.resumeBlob) {
+    const isResumeDocx = docs.validResumePath ? docs.validResumePath.toLowerCase().endsWith('.docx') : false;
+    form.append('resume', docs.resumeBlob, isResumeDocx ? 'resume.docx' : 'resume.pdf');
+  }
+  if (docs.linkedinDownloadData) {
+    form.append('linkedin_pdf', docs.linkedinDownloadData, 'linkedin.pdf');
+  }
+  return form;
+}
+
+async function resolveMockInterviewScore(
+  admin: ReturnType<typeof createAdminClient>,
+  studentId: string,
+  initialScore: number,
+): Promise<number> {
+  if (initialScore > 0) return initialScore;
+  try {
+    let interviewQuery = admin
+      .from('interview_sessions')
+      .select('score, result');
+
+    if (typeof (interviewQuery as unknown as { or?: unknown }).or === 'function') {
+      interviewQuery = (interviewQuery as unknown as { or: (arg: string) => typeof interviewQuery }).or(`student_id.eq.${studentId},user_id.eq.${studentId}`);
+    } else if (typeof interviewQuery.eq === 'function') {
+      interviewQuery = interviewQuery.eq('student_id', studentId);
+    }
+
+    if (typeof interviewQuery.eq === 'function') {
+      const { data: latestInterview } = await interviewQuery
+        .eq('status', 'completed')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestInterview) {
+        if (typeof latestInterview.score === 'number' && latestInterview.score > 0) {
+          return Math.round(latestInterview.score);
+        }
+        if (isRecord(latestInterview.result) && typeof latestInterview.result.interview_score === 'number') {
+          return Math.round(latestInterview.result.interview_score);
+        }
+      }
+    }
+  } catch {
+    // Optional fallback when interview_sessions query is not mocked or unavailable
+  }
+  return initialScore;
+}
+
+interface ReadinessMatrix {
+  totalReadiness: number;
+  readinessLevel: 'Placement ready' | 'Almost ready' | 'Not ready';
+  breakdown: Record<string, { raw_score: number; weight: number; weighted_points: number; max_points: number; present: boolean }>;
+  missingComponents: Array<keyof ProfileScores>;
+  topActions: Array<{
+    rank: number;
+    category: string;
+    action: string;
+    potential_point_gain: number;
+    description: string;
+  }>;
+}
+
+function buildReadinessMatrix(
+  updatedScores: ProfileScores,
+  projectsScore: number,
+  options: {
+    effectiveResumePath: string | undefined;
+    effectiveGithubUsername: string;
+    effectiveLinkedinPath: string | undefined;
+    effectiveLeetcodeUrl: string;
+    linkedinUrl: string | undefined;
+    linkedinText: string | undefined;
+    hasProjects: boolean;
+    hasResumeReview: boolean;
+  },
+): ReadinessMatrix {
+  const leetcodeContribution = Math.min(10, Math.max(0, updatedScores.leetcode * 0.10));
+  const coCurricularScore = updatedScores.co_curricular ?? 0;
+
+  const totalReadiness = Math.min(
+    100,
+    Math.max(
+      0,
+      Math.round(
+        (updatedScores.resume * 0.25) +
+        (projectsScore * 0.25) +
+        (updatedScores.mock_interview * 0.20) +
+        (updatedScores.github * 0.10) +
+        (updatedScores.linkedin * 0.05) +
+        leetcodeContribution +
+        (coCurricularScore * 0.05)
+      )
+    )
+  );
+
+  const breakdown: ReadinessMatrix['breakdown'] = {
+    resume: {
+      raw_score: updatedScores.resume,
+      weight: 0.25,
+      weighted_points: Math.round(updatedScores.resume * 0.25 * 10) / 10,
+      max_points: 25,
+      present: Boolean(options.effectiveResumePath) || updatedScores.resume > 0,
+    },
+    projects: {
+      raw_score: projectsScore,
+      weight: 0.25,
+      weighted_points: Math.round(projectsScore * 0.25 * 10) / 10,
+      max_points: 25,
+      present: options.hasProjects || options.hasResumeReview || projectsScore > 0,
+    },
+    mock_interview: {
+      raw_score: updatedScores.mock_interview,
+      weight: 0.20,
+      weighted_points: Math.round(updatedScores.mock_interview * 0.20 * 10) / 10,
+      max_points: 20,
+      present: updatedScores.mock_interview > 0,
+    },
+    github: {
+      raw_score: updatedScores.github,
+      weight: 0.10,
+      weighted_points: Math.round(updatedScores.github * 0.10 * 10) / 10,
+      max_points: 10,
+      present: Boolean(options.effectiveGithubUsername) || updatedScores.github > 0,
+    },
+    linkedin: {
+      raw_score: updatedScores.linkedin,
+      weight: 0.05,
+      weighted_points: Math.round(updatedScores.linkedin * 0.05 * 10) / 10,
+      max_points: 5,
+      present: Boolean(options.effectiveLinkedinPath || options.linkedinUrl || options.linkedinText) || updatedScores.linkedin > 0,
+    },
+    leetcode: {
+      raw_score: updatedScores.leetcode,
+      weight: 0.10,
+      weighted_points: Math.round(leetcodeContribution * 10) / 10,
+      max_points: 10,
+      present: Boolean(options.effectiveLeetcodeUrl) || updatedScores.leetcode > 0,
+    },
+    coding_practice: {
+      raw_score: updatedScores.leetcode,
+      weight: 0.10,
+      weighted_points: Math.round(leetcodeContribution * 10) / 10,
+      max_points: 10,
+      present: Boolean(options.effectiveLeetcodeUrl) || updatedScores.leetcode > 0,
+    },
+    co_curricular: {
+      raw_score: coCurricularScore,
+      weight: 0.05,
+      weighted_points: Math.round(coCurricularScore * 0.05 * 10) / 10,
+      max_points: 5,
+      present: coCurricularScore > 0,
+    },
+  };
+
+  const readinessLevel: ReadinessMatrix['readinessLevel'] = totalReadiness >= 75
+    ? 'Placement ready'
+    : totalReadiness >= 50
+      ? 'Almost ready'
+      : 'Not ready';
+
+  const categories: (keyof ProfileScores)[] = [
+    'resume',
+    'projects',
+    'mock_interview',
+    'github',
+    'coding_practice',
+    'linkedin',
+    'co_curricular',
+  ];
+
+  const missingComponents = categories.filter((cat) => (updatedScores[cat] ?? 0) <= 0);
+
+  const topActions = categories
+    .map((cat) => {
+      const weight = CATEGORY_WEIGHTS[cat];
+      const raw = updatedScores[cat] ?? 0;
+      const potentialPointGain = Math.round((100 - raw) * weight);
+      return {
+        category: cat,
+        potentialPointGain,
+      };
+    })
+    .filter(({ potentialPointGain }) => potentialPointGain > 0)
+    .sort((a, b) => b.potentialPointGain - a.potentialPointGain)
+    .slice(0, 5)
+    .map(({ category, potentialPointGain }, index) => ({
+      rank: index + 1,
+      category: CATEGORY_NAMES[category],
+      action: CATEGORY_RECOMMENDATIONS[category],
+      potential_point_gain: potentialPointGain,
+      description: `${CATEGORY_NAMES[category]} currently contributes ${breakdown[category]?.weighted_points ?? 0} of ${breakdown[category]?.max_points ?? 0} points.`,
+    }));
+
+  return { totalReadiness, readinessLevel, breakdown, missingComponents, topActions };
+}
+
+function buildFinalResponsePayload(
+  studentId: string,
+  updatedScores: ProfileScores,
+  projectsScore: number,
+  matrix: ReadinessMatrix,
+  finalReviewPayload: Record<string, unknown>,
+  completedAt: string,
+  forceRefresh: boolean,
+): Record<string, unknown> {
+  return {
+    success: true,
+    message: 'Profile updated and scores recalculated successfully.',
+    scores: updatedScores,
+    projectsScore,
+    totalReadiness: matrix.totalReadiness,
+    readiness_score: matrix.totalReadiness,
+    readiness: {
+      student_id: studentId,
+      total_score: matrix.totalReadiness,
+      readiness_level: matrix.readinessLevel,
+      breakdown: matrix.breakdown,
+      top_actions: matrix.topActions,
+      category_scores: matrix.breakdown,
+      is_provisional: matrix.missingComponents.length > 0,
+      missing_components: matrix.missingComponents,
+      algorithm_version: 'v2.1.0',
+      updated_at: completedAt,
+    },
+    review: finalReviewPayload,
+    force_refresh: forceRefresh,
+    calculationSource: 'deep_merge_v2',
+  };
+}
+
+interface StreamAnalyzeContext {
+  request: Request;
+  admin: ReturnType<typeof createAdminClient>;
+  studentId: string;
+  profile: NonNullable<ReturnType<typeof normalizeUserProfile>>;
+  rawProfile: Record<string, unknown>;
+  effectiveResumePath: string | undefined;
+  effectiveLinkedinPath: string | undefined;
+  effectiveGithubUsername: string;
+  effectiveLeetcodeUrl: string;
+  forceRefresh: boolean;
+}
+
+function normalizeUpstreamPillarStatus(value: unknown): AnalysisPillarStatus {
+  if (
+    value === 'completed' ||
+    value === 'error' ||
+    value === 'skipped' ||
+    value === 'running' ||
+    value === 'queued' ||
+    value === 'cancelled'
+  ) {
+    return value;
+  }
+  return 'error';
+}
+
+function buildStreamingResponse(ctx: StreamAnalyzeContext): NextResponse {
+  const {
+    request,
+    admin,
+    studentId,
+    profile,
+    rawProfile,
+    effectiveResumePath,
+    effectiveLinkedinPath,
+    effectiveGithubUsername,
+    effectiveLeetcodeUrl,
+    forceRefresh,
+  } = ctx;
+
+  const upstreamController = new AbortController();
+  let streamClosed = false;
+  let cancelled = false;
+
+  const onRequestAbort = () => {
+    cancelled = true;
+    upstreamController.abort();
+  };
+
+  if (request.signal.aborted) {
+    onRequestAbort();
+  } else {
+    request.signal.addEventListener('abort', onRequestAbort, { once: true });
+  }
+
+  const isCancelled = () => cancelled || upstreamController.signal.aborted || request.signal.aborted;
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const emit = (event: ProfileAnalysisStreamEvent): void => {
+        if (streamClosed || isCancelled()) return;
+        try {
+          controller.enqueue(encodeNdjsonEvent(event));
+        } catch {
+          streamClosed = true;
+        }
+      };
+
+      const close = (): void => {
+        if (streamClosed) return;
+        streamClosed = true;
+        try {
+          controller.close();
+        } catch {
+          // Stream may already be cancelled by client.
+        }
+      };
+
+      try {
+        const initialPillars: AnalysisPillarsMap = {
+          resume: createIdlePillarState(effectiveResumePath ? 'queued' : 'queued'),
+          github: createIdlePillarState(
+            effectiveGithubUsername ? 'queued' : 'skipped',
+            effectiveGithubUsername ? null : 'No GitHub profile linked',
+          ),
+          leetcode: createIdlePillarState(
+            effectiveLeetcodeUrl ? 'queued' : 'skipped',
+            effectiveLeetcodeUrl ? null : 'No LeetCode profile linked',
+          ),
+          linkedin: createIdlePillarState(
+            effectiveLinkedinPath ? 'queued' : 'skipped',
+            effectiveLinkedinPath ? null : 'No LinkedIn PDF uploaded',
+          ),
+          projects: createIdlePillarState('queued', 'Waiting for resume analysis'),
+          mock_interview: createIdlePillarState('queued'),
+        };
+
+        emit({
+          type: 'started',
+          stage: 'preparing',
+          message: 'Loading existing scores and candidate documents…',
+          pillars: initialPillars,
+        });
+
+        const [currentScores, docs] = await Promise.all([
+          fetchCurrentScores(admin, studentId),
+          downloadCandidateDocuments(admin, studentId, effectiveResumePath, effectiveLinkedinPath),
+        ]);
+
+        if (isCancelled()) {
+          close();
+          return;
+        }
+
+        const mockInterviewScore = await resolveMockInterviewScore(
+          admin,
+          studentId,
+          currentScores.mock_interview,
+        );
+
+        if (isCancelled()) {
+          close();
+          return;
+        }
+
+        emit({
+          type: 'pillar',
+          pillar: 'mock_interview',
+          status: mockInterviewScore > 0 ? 'completed' : 'skipped',
+          score: mockInterviewScore > 0 ? mockInterviewScore : null,
+          error: null,
+          durationMs: 0,
+          message: mockInterviewScore > 0 ? null : 'No completed mock interview yet',
+        });
+
+        emit({
+          type: 'stage',
+          stage: 'analyzing',
+          message: 'Evaluating resume and external profiles in parallel…',
+        });
+
+        const serviceToken = resolveInternalServiceToken();
+        if (!serviceToken) {
+          throw new AnalysisError(
+            'Server Misconfiguration: INTERNAL_SERVICE_SECRET is missing or evaluated to undefined on the Next.js server.',
+            500,
+            'SERVER_MISCONFIGURED',
+          );
+        }
+
+        const baseUrl = getProfileReviewBaseUrl();
+        const streamUrl = `${baseUrl}/analyze-profile/stream`;
+        const form = buildAnalysisFormData(effectiveGithubUsername, effectiveLeetcodeUrl, forceRefresh, docs);
+
+        const timeoutId = setTimeout(() => upstreamController.abort(), 60_000);
+        let upstreamResponse: Response | null = null;
+        let finalUpstreamReview: Record<string, unknown> | null = null;
+        let resumeReview: Record<string, unknown> | null = null;
+        let githubReview: Record<string, unknown> | null = null;
+        let linkedinReview: Record<string, unknown> | null = null;
+        let leetcodeReview: Record<string, unknown> | null = null;
+        let resumeError: string | null = docs.resumeAnalysisError;
+        let githubError: string | null = null;
+        let linkedinError: string | null = docs.linkedinAnalysisError;
+        let leetcodeError: string | null = null;
+        let usedFallback = false;
+
+        try {
+          upstreamResponse = await fetch(streamUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${serviceToken}`,
+              Accept: 'application/x-ndjson',
+            },
+            body: form,
+            signal: upstreamController.signal,
+            cache: 'no-store',
+          });
+
+          if (upstreamResponse.status === 404 || upstreamResponse.status === 405) {
+            usedFallback = true;
+            const fallbackPayload = await serviceRequest(`${baseUrl}/analyze-profile`, {
+              method: 'POST',
+              body: buildAnalysisFormData(effectiveGithubUsername, effectiveLeetcodeUrl, forceRefresh, docs),
+              timeoutMs: 60_000,
+              maxRetries: 1,
+            });
+            if (isCancelled()) {
+              close();
+              return;
+            }
+            if (!isRecord(fallbackPayload)) {
+              throw new AnalysisError('AI analyzer returned an invalid response.', 502, 'AI_ANALYZER_FAILED');
+            }
+            finalUpstreamReview = fallbackPayload;
+            resumeReview = isRecord(fallbackPayload.resume_review) ? fallbackPayload.resume_review : null;
+            githubReview = isRecord(fallbackPayload.github_review) ? fallbackPayload.github_review : null;
+            linkedinReview = isRecord(fallbackPayload.linkedin_review) ? fallbackPayload.linkedin_review : null;
+            leetcodeReview = isRecord(fallbackPayload.leetcode_review) ? fallbackPayload.leetcode_review : null;
+            resumeError = typeof fallbackPayload.resume_error === 'string' ? fallbackPayload.resume_error : docs.resumeAnalysisError;
+            githubError = typeof fallbackPayload.github_error === 'string' ? fallbackPayload.github_error : null;
+            linkedinError = typeof fallbackPayload.linkedin_error === 'string' ? fallbackPayload.linkedin_error : docs.linkedinAnalysisError;
+            leetcodeError = typeof fallbackPayload.leetcode_error === 'string' ? fallbackPayload.leetcode_error : null;
+
+            const emitFallbackPillar = (
+              pillar: 'resume' | 'github' | 'leetcode' | 'linkedin',
+              rev: Record<string, unknown> | null,
+              err: string | null,
+              configured: boolean,
+            ) => {
+              const status: AnalysisPillarStatus = err ? 'error' : rev ? 'completed' : configured ? 'error' : 'skipped';
+              const score = !err && rev ? readNumber(rev.score) : null;
+              emit({
+                type: 'pillar',
+                pillar,
+                status,
+                score,
+                error: err ?? (configured && !rev ? `${pillar} review unavailable.` : null),
+                durationMs: null,
+                message: null,
+                review: rev,
+              });
+            };
+
+            emitFallbackPillar('resume', resumeReview, resumeError, true);
+            emitFallbackPillar('github', githubReview, githubError, Boolean(effectiveGithubUsername));
+            emitFallbackPillar('leetcode', leetcodeReview, leetcodeError, Boolean(effectiveLeetcodeUrl));
+            emitFallbackPillar('linkedin', linkedinReview, linkedinError, Boolean(effectiveLinkedinPath));
+          } else if (!upstreamResponse.ok) {
+            const errorPayload: unknown = await upstreamResponse.json().catch(() => null);
+            const authErr = readUpstreamAuthError(streamUrl, upstreamResponse.status, errorPayload);
+            throw new AnalysisError(
+              `AI analyzer failed or timed out: ${authErr.message}`,
+              upstreamResponse.status === 504 ? 504 : 502,
+              upstreamResponse.status === 504 ? 'AI_ANALYZER_TIMEOUT' : 'AI_ANALYZER_FAILED',
+            );
+          }
+        } catch (err) {
+          if (isAbortError(err, upstreamController.signal)) {
+            if (isCancelled()) {
+              close();
+              return;
+            }
+            throw new AnalysisError('AI analyzer failed or timed out: Service request timed out.', 504, 'AI_ANALYZER_TIMEOUT');
+          }
+          if (err instanceof AnalysisError) throw err;
+          const message = err instanceof Error ? err.message : 'AI analyzer service failure';
+          const isTimeout = message.toLowerCase().includes('timed out') || message.toLowerCase().includes('timeout');
+          throw new AnalysisError(
+            `AI analyzer failed or timed out: ${message}`,
+            isTimeout ? 504 : 502,
+            isTimeout ? 'AI_ANALYZER_TIMEOUT' : 'AI_ANALYZER_FAILED',
+          );
+        }
+
+        if (!usedFallback && upstreamResponse) {
+          if (!upstreamResponse.body) {
+            clearTimeout(timeoutId);
+            throw new AnalysisError('Profile analysis stream returned an empty body.', 502, 'STREAM_EMPTY');
+          }
+
+          const reader = upstreamResponse.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          try {
+            while (true) {
+              if (isCancelled()) {
+                await reader.cancel().catch(() => {});
+                close();
+                return;
+              }
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line) continue;
+                let parsed: unknown;
+                try {
+                  parsed = JSON.parse(line);
+                } catch {
+                  throw new AnalysisError('Malformed event received from profile analysis stream.', 502, 'STREAM_MALFORMED');
+                }
+                if (!isRecord(parsed) || typeof parsed.type !== 'string') {
+                  throw new AnalysisError('Invalid event payload received from profile analysis stream.', 502, 'STREAM_INVALID');
+                }
+
+                if (parsed.type === 'started' && isRecord(parsed.pillars)) {
+                  const pillarKeys: AnalysisPillarKey[] = ['resume', 'github', 'leetcode', 'linkedin'];
+                  for (const key of pillarKeys) {
+                    const st = normalizeUpstreamPillarStatus(parsed.pillars[key]);
+                    if (st === 'running') {
+                      emit({
+                        type: 'pillar',
+                        pillar: key,
+                        status: 'running',
+                        score: null,
+                        error: null,
+                        durationMs: null,
+                        message: 'Checking…',
+                      });
+                    }
+                  }
+                } else if (parsed.type === 'pillar' && isAnalysisPillarKey(parsed.pillar)) {
+                  const pillarKey = parsed.pillar;
+                  const upstreamData = isRecord(parsed.data) ? parsed.data : null;
+                  let errMsg = typeof parsed.error === 'string' && parsed.error.trim() ? parsed.error : null;
+                  let status = normalizeUpstreamPillarStatus(parsed.status);
+                  const durationMs = typeof parsed.duration_ms === 'number' && Number.isFinite(parsed.duration_ms)
+                    ? parsed.duration_ms
+                    : null;
+
+                  if (pillarKey === 'resume') {
+                    resumeReview = upstreamData;
+                    if (docs.resumeAnalysisError && !docs.resumeBlob) {
+                      errMsg = docs.resumeAnalysisError;
+                      status = 'error';
+                    }
+                    resumeError = errMsg;
+                  } else if (pillarKey === 'github') {
+                    githubReview = upstreamData;
+                    githubError = errMsg;
+                  } else if (pillarKey === 'leetcode') {
+                    leetcodeReview = upstreamData;
+                    leetcodeError = errMsg;
+                  } else if (pillarKey === 'linkedin') {
+                    linkedinReview = upstreamData;
+                    if (docs.linkedinAnalysisError && !docs.linkedinDownloadData) {
+                      errMsg = docs.linkedinAnalysisError;
+                      status = 'error';
+                    }
+                    linkedinError = errMsg;
+                  }
+
+                  const score = status === 'error'
+                    ? null
+                    : upstreamData && typeof upstreamData.score === 'number' && Number.isFinite(upstreamData.score)
+                      ? upstreamData.score
+                      : null;
+
+                  emit({
+                    type: 'pillar',
+                    pillar: pillarKey,
+                    status,
+                    score,
+                    error: errMsg,
+                    durationMs,
+                    message: status === 'skipped' ? 'Not provided' : null,
+                    review: upstreamData,
+                  });
+                } else if (parsed.type === 'complete' && isRecord(parsed.result)) {
+                  finalUpstreamReview = parsed.result;
+                } else if (parsed.type === 'error') {
+                  const errText = typeof parsed.error === 'string' ? parsed.error : 'Profile analysis stream failed.';
+                  throw new AnalysisError(errText, 502, 'AI_ANALYZER_FAILED');
+                }
+              }
+            }
+
+            if (buffer.trim()) {
+              let trailing: unknown;
+              try {
+                trailing = JSON.parse(buffer.trim());
+              } catch {
+                throw new AnalysisError('Malformed trailing event received from profile analysis stream.', 502, 'STREAM_MALFORMED');
+              }
+              if (isRecord(trailing) && trailing.type === 'complete' && isRecord(trailing.result)) {
+                finalUpstreamReview = trailing.result;
+              } else if (isRecord(trailing) && trailing.type === 'error') {
+                const errText = typeof trailing.error === 'string' ? trailing.error : 'Profile analysis stream failed.';
+                throw new AnalysisError(errText, 502, 'AI_ANALYZER_FAILED');
+              }
+            }
+          } catch (readErr) {
+            if (isAbortError(readErr, upstreamController.signal)) {
+              if (isCancelled()) {
+                close();
+                return;
+              }
+              throw new AnalysisError('AI analyzer failed or timed out: Service request timed out.', 504, 'AI_ANALYZER_TIMEOUT');
+            }
+            throw readErr;
+          } finally {
+            clearTimeout(timeoutId);
+          }
+
+          if (!finalUpstreamReview) {
+            throw new AnalysisError('Profile analysis stream ended unexpectedly before completing.', 502, 'STREAM_INCOMPLETE');
+          }
+        } else {
+          clearTimeout(timeoutId);
+        }
+
+        if (isCancelled()) {
+          close();
+          return;
+        }
+
+        emit({
+          type: 'stage',
+          stage: 'persisting',
+          message: 'Calculating readiness matrix and saving scores…',
+        });
+
+        // Use explicit errors and real scores only — never fabricate a passing 70 baseline on failure.
+        if (!linkedinReview && !linkedinError && (profile.linkedinUrl || profile.linkedinText)) {
+          linkedinReview = null;
+        }
+
+        const newResumeScore = resumeReview && !resumeError ? readNumber(resumeReview.score) : null;
+        const newGithubScore = githubReview && !githubError ? readNumber(githubReview.score) : null;
+        const newLinkedinScore = linkedinReview && !linkedinError ? readNumber(linkedinReview.score) : null;
+
+        const updatedScores: ProfileScores = {
+          resume: typeof newResumeScore === 'number'
+            ? newResumeScore
+            : (effectiveResumePath && docs.resumeBlob ? currentScores.resume : 0),
+          projects: currentScores.projects > 0 ? currentScores.projects : 0,
+          mock_interview: mockInterviewScore > 0 ? mockInterviewScore : 0,
+          github: typeof newGithubScore === 'number'
+            ? newGithubScore
+            : (effectiveGithubUsername ? currentScores.github : 0),
+          linkedin: typeof newLinkedinScore === 'number'
+            ? newLinkedinScore
+            : (effectiveLinkedinPath ? currentScores.linkedin : 0),
+          leetcode: currentScores.leetcode > 0 ? currentScores.leetcode : (currentScores.coding_practice > 0 ? currentScores.coding_practice : 0),
+          coding_practice: currentScores.coding_practice > 0 ? currentScores.coding_practice : (currentScores.leetcode > 0 ? currentScores.leetcode : 0),
+          co_curricular: extractNumericScore(currentScores.co_curricular ?? rawProfile.co_curricular),
+        };
+
+        let candidateProjects = Array.isArray(profile.projects) && profile.projects.length > 0
+          ? profile.projects
+          : null;
+
+        const extractedFromResume = finalUpstreamReview && Array.isArray(finalUpstreamReview.extracted_projects) &&
+          finalUpstreamReview.extracted_projects.length > 0
+          ? (finalUpstreamReview.extracted_projects as Array<Record<string, unknown>>)
+          : null;
+
+        if (!candidateProjects && extractedFromResume) {
+          candidateProjects = extractedFromResume.map((p, idx) => ({
+            id: String(p.id || `proj-resume-${idx + 1}`),
+            name: String(p.name || p.title || `Project ${idx + 1}`),
+            title: String(p.title || p.name || `Project ${idx + 1}`),
+            description: String(p.description || 'Engineering project from resume'),
+            repositoryUrl: p.repositoryUrl ? String(p.repositoryUrl) : (p.repoUrl ? String(p.repoUrl) : undefined),
+            repoUrl: p.repoUrl ? String(p.repoUrl) : (p.repositoryUrl ? String(p.repositoryUrl) : undefined),
+            liveUrl: p.liveUrl ? String(p.liveUrl) : undefined,
+          }));
+          if (!isCancelled()) {
+            try {
+              await admin
+                .from('profiles')
+                .update({ projects: candidateProjects, updated_at: new Date().toISOString() })
+                .eq('id', studentId);
+            } catch (saveProjErr) {
+              console.warn('Could not persist extracted resume projects:', saveProjErr);
+            }
+          }
+        }
+
+        const projectsScore = await computeProjectsScore(
+          candidateProjects || profile.projects,
+          studentId,
+          admin,
+          resumeReview,
+        );
+        updatedScores.projects = projectsScore;
+
+        const codingPractice = await computeCodingPracticeScore(
+          effectiveLeetcodeUrl,
+          studentId,
+          admin,
+          currentScores.coding_practice > 0 ? currentScores.coding_practice : currentScores.leetcode,
+          leetcodeReview ?? finalUpstreamReview?.leetcode_review,
+          true,
+        );
+        updatedScores.coding_practice = codingPractice.score;
+        updatedScores.leetcode = codingPractice.score;
+
+        if (isCancelled()) {
+          close();
+          return;
+        }
+
+        const hasProjects = Array.isArray(candidateProjects || profile.projects) &&
+          (candidateProjects || profile.projects).length > 0;
+        emit({
+          type: 'pillar',
+          pillar: 'projects',
+          status: hasProjects || Boolean(resumeReview) || projectsScore > 0 ? 'completed' : 'skipped',
+          score: hasProjects || Boolean(resumeReview) || projectsScore > 0 ? projectsScore : null,
+          error: null,
+          durationMs: null,
+          message: hasProjects || Boolean(resumeReview) || projectsScore > 0 ? null : 'No projects provided',
+        });
+
+        const matrix = buildReadinessMatrix(updatedScores, projectsScore, {
+          effectiveResumePath,
+          effectiveGithubUsername,
+          effectiveLinkedinPath,
+          effectiveLeetcodeUrl,
+          linkedinUrl: profile.linkedinUrl,
+          linkedinText: profile.linkedinText,
+          hasProjects,
+          hasResumeReview: Boolean(resumeReview),
+        });
+
+        const completedAt = new Date().toISOString();
+
+        const { error: readinessSaveError } = await admin.from('readiness_scores').upsert({
+          student_id: studentId,
+          total_score: matrix.totalReadiness,
+          readiness_level: matrix.readinessLevel,
+          breakdown: matrix.breakdown,
+          top_actions: matrix.topActions,
+          raw_inputs: {
+            scores: updatedScores,
+            is_provisional: matrix.missingComponents.length > 0,
+            missing_components: matrix.missingComponents,
+            calculation_source: 'deep_merge_v2',
+          },
+          algorithm_version: 'v2.1.0',
+          updated_at: completedAt,
+        }, { onConflict: 'student_id' });
+
+        if (readinessSaveError) {
+          throw new AnalysisError('Failed to persist readiness score.', 500, 'DATABASE_ERROR');
+        }
+
+        if (isCancelled()) {
+          close();
+          return;
+        }
+
+        const finalReviewPayload: Record<string, unknown> = {
+          ...(finalUpstreamReview ?? {}),
+          ...(githubReview && !githubError ? { github_review: githubReview, github_error: null } : {}),
+          ...(linkedinReview && !linkedinError ? { linkedin_review: linkedinReview, linkedin_error: null } : {}),
+          ...(codingPractice.review && !leetcodeError ? { leetcode_review: codingPractice.review, leetcode_error: null } : {}),
+          ...(resumeError ? { resume_error: resumeError } : {}),
+          ...(githubError ? { github_error: githubError } : {}),
+          ...(linkedinError ? { linkedin_error: linkedinError } : {}),
+          ...(leetcodeError ? { leetcode_error: leetcodeError } : {}),
+          scores: updatedScores,
+          readiness_score: matrix.totalReadiness,
+          total_readiness_score: matrix.totalReadiness,
+        };
+
+        const { error: saveError } = await admin.from('candidate_profile_reviews').upsert({
+          student_id: studentId,
+          status: 'completed',
+          result: finalReviewPayload,
+          error_message: null,
+          completed_at: completedAt,
+          updated_at: completedAt,
+        }, { onConflict: 'student_id' });
+
+        if (saveError) {
+          throw new AnalysisError('Failed to persist completed profile review.', 500, 'DATABASE_ERROR');
+        }
+
+        if (!isCancelled()) {
+          try {
+            const { error: profileScoreSaveError } = await admin.from('profiles').update({
+              scores: updatedScores,
+              updated_at: completedAt,
+            }).eq('id', studentId);
+
+            if (profileScoreSaveError) {
+              console.warn('Failed to sync scores column to profiles table, retrying with updated_at only:', profileScoreSaveError.message);
+              await admin.from('profiles').update({
+                updated_at: completedAt,
+              }).eq('id', studentId);
+            }
+          } catch (profileSaveErr) {
+            console.warn('Non-blocking: could not sync scores snapshot to profiles table:', profileSaveErr);
+          }
+        }
+
+        const payload = buildFinalResponsePayload(
+          studentId,
+          updatedScores,
+          projectsScore,
+          matrix,
+          finalReviewPayload,
+          completedAt,
+          forceRefresh,
+        );
+
+        emit({
+          type: 'complete',
+          message: 'Profile updated and scores recalculated successfully.',
+          payload,
+        });
+      } catch (error) {
+        if (isCancelled() || isAbortError(error, upstreamController.signal)) {
+          close();
+          return;
+        }
+        const errorId = crypto.randomUUID();
+        console.warn(`[ProfileAnalysisStreamFailed:${errorId}]`, error);
+        const message = error instanceof Error ? error.message : 'Profile analysis failed.';
+        const code = error instanceof AnalysisError ? error.code : 'ANALYSIS_FAILED';
+
+        try {
+          const failedAt = new Date().toISOString();
+          await admin.from('candidate_profile_reviews').upsert({
+            student_id: studentId,
+            status: 'failed',
+            error_message: message,
+            updated_at: failedAt,
+          }, { onConflict: 'student_id' });
+        } catch {
+          // Preserve original error event.
+        }
+
+        emit({ type: 'error', error: message, code });
+      } finally {
+        request.signal.removeEventListener('abort', onRequestAbort);
+        close();
+      }
+    },
+    cancel() {
+      cancelled = true;
+      streamClosed = true;
+      request.signal.removeEventListener('abort', onRequestAbort);
+      upstreamController.abort();
+    },
+  });
+
+  return new NextResponse(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}
+
 export async function POST(request?: Request): Promise<NextResponse> {
   let studentId: string | null = null;
   const admin = createAdminClient();
@@ -634,75 +1642,46 @@ export async function POST(request?: Request): Promise<NextResponse> {
         : profile.leetcodeUrl || profile.codingProfileUrl || '';
     const effectiveLeetcodeUrl = sanitizeUsername(rawLeetcode);
 
+    if (request && isStreamRequested(request, bodyData)) {
+      return buildStreamingResponse({
+        request,
+        admin,
+        studentId,
+        profile,
+        rawProfile: rawProfile as Record<string, unknown>,
+        effectiveResumePath,
+        effectiveLinkedinPath,
+        effectiveGithubUsername,
+        effectiveLeetcodeUrl,
+        forceRefresh,
+      });
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // PHASE 1: PRESERVE EXISTING SCORES (DEEP MERGE)
     // ──────────────────────────────────────────────────────────────────────────
     const currentScores = await fetchCurrentScores(admin, studentId);
 
-    // Download documents for analysis if present
-    let validResumePath: string | null = null;
-    let resumeBlob: Blob | null = null;
-    let resumeAnalysisError: string | null = null;
-    if (effectiveResumePath) {
-      try {
-        validResumePath = requireOwnedPath(effectiveResumePath, studentId, 'Resume');
-      } catch (pathErr) {
-        resumeAnalysisError = pathErr instanceof Error ? pathErr.message : 'Invalid resume path';
-      }
-    }
-    if (validResumePath) {
-      for (const bucket of ['candidate-documents', 'resumes']) {
-        try {
-          const resumeDownload = await admin.storage.from(bucket).download(validResumePath);
-          if (!resumeDownload.error && resumeDownload.data) {
-            resumeBlob = resumeDownload.data;
-            resumeAnalysisError = null;
-            break;
-          }
-          if (resumeDownload.error) {
-            resumeAnalysisError = `Resume could not be downloaded: ${resumeDownload.error.message}`;
-          }
-        } catch (dlErr) {
-          resumeAnalysisError = dlErr instanceof Error ? dlErr.message : 'Resume download failed';
-        }
-      }
-    }
-
-    let linkedinDownloadData: Blob | null = null;
-    let linkedinAnalysisError: string | null = null;
-    if (effectiveLinkedinPath) {
-      try {
-        const validLinkedinPath = requireOwnedPath(effectiveLinkedinPath, studentId, 'LinkedIn profile');
-        for (const bucket of ['candidate-documents', 'resumes']) {
-          const linkedinDownload = await admin.storage.from(bucket).download(validLinkedinPath);
-          if (!linkedinDownload.error && linkedinDownload.data) {
-            linkedinDownloadData = linkedinDownload.data;
-            linkedinAnalysisError = null;
-            break;
-          }
-          if (linkedinDownload.error) {
-            linkedinAnalysisError = `LinkedIn PDF could not be downloaded: ${linkedinDownload.error.message}`;
-          }
-        }
-      } catch {
-        // Optional linkedin download error handled gracefully
-      }
-    }
+    const {
+      validResumePath,
+      resumeBlob,
+      resumeAnalysisError: initialResumeError,
+      linkedinDownloadData,
+      linkedinAnalysisError: initialLinkedinError,
+    } = await downloadCandidateDocuments(admin, studentId, effectiveResumePath, effectiveLinkedinPath);
+    let resumeAnalysisError = initialResumeError;
+    let linkedinAnalysisError = initialLinkedinError;
 
     // Attempt AI scoring service invocation (with or without resumeBlob)
     let review: unknown = null;
     try {
-      const form = new FormData();
-      form.append('github_username', effectiveGithubUsername);
-      form.append('leetcode_url', effectiveLeetcodeUrl);
-      form.append('force_refresh', String(forceRefresh));
-      if (resumeBlob) {
-        const isResumeDocx = validResumePath ? validResumePath.toLowerCase().endsWith('.docx') : false;
-        form.append('resume', resumeBlob, isResumeDocx ? 'resume.docx' : 'resume.pdf');
-      }
-      if (linkedinDownloadData) {
-        form.append('linkedin_pdf', linkedinDownloadData, 'linkedin.pdf');
-      }
+      const form = buildAnalysisFormData(effectiveGithubUsername, effectiveLeetcodeUrl, forceRefresh, {
+        validResumePath,
+        resumeBlob,
+        resumeAnalysisError,
+        linkedinDownloadData,
+        linkedinAnalysisError,
+      });
       review = await serviceRequest(`${getProfileReviewBaseUrl()}/analyze-profile`, {
         method: 'POST',
         body: form,

@@ -1,11 +1,15 @@
 import asyncio
 import hmac
+import json
 import logging
 import os
+import time
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 import pymupdf
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
 from github import GithubException
 from pydantic import BaseModel, Field
 
@@ -259,7 +263,7 @@ def _parse_pdf_bytes_sync(
         document.close()
 
 
-async def extract_pdf_text(file: UploadFile) -> ExtractedPdf:
+async def _read_upload_bytes(file: UploadFile) -> tuple[bytes, str]:
     _validate_pdf_headers(file)
 
     if file.size and file.size > MAX_PDF_SIZE_BYTES:
@@ -276,8 +280,11 @@ async def extract_pdf_text(file: UploadFile) -> ExtractedPdf:
     if not total_bytes:
         raise HTTPException(status_code=400, detail="The uploaded file is empty.")
 
-    file_bytes = b"".join(chunks)
-    filename = (file.filename or "").lower()
+    return b"".join(chunks), (file.filename or "").lower()
+
+
+async def extract_pdf_text(file: UploadFile) -> ExtractedPdf:
+    file_bytes, filename = await _read_upload_bytes(file)
     filetype = "docx" if filename.endswith(".docx") else "pdf"
 
     extracted_text, page_count, is_truncated, layout_geometry = await asyncio.to_thread(
@@ -571,6 +578,220 @@ async def _evaluate_linkedin_pillar(
         return None, "Link invalid or service unreachable"
 
 
+async def _evaluate_linkedin_bytes_pillar(
+    linkedin_bytes: bytes | None,
+    linkedin_filename: str,
+    linkedin_pre_error: str | None,
+    resume_context: str = "",
+) -> tuple[LinkedInReviewResult | None, str | None]:
+    """Evaluates pre-read LinkedIn bytes inside a background task."""
+    if linkedin_pre_error is not None:
+        logger.warning("LinkedIn document validation failed: %s", linkedin_pre_error)
+        return None, linkedin_pre_error
+    if linkedin_bytes is None:
+        return None, None
+
+    try:
+        filetype = "docx" if linkedin_filename.endswith(".docx") else "pdf"
+        extracted_text, _, _, _ = await asyncio.to_thread(
+            _parse_pdf_bytes_sync, linkedin_bytes, linkedin_filename, filetype
+        )
+        review = await asyncio.to_thread(
+            evaluate_linkedin_text,
+            extracted_text,
+            resume_context=resume_context,
+        )
+        return review, None
+    except HTTPException as exc:
+        err = str(exc.detail)
+        logger.warning("LinkedIn document analysis failed: %s", err)
+        return None, err
+    except Exception as exc:
+        logger.error("Unexpected LinkedIn analysis error: %s", exc, exc_info=True)
+        return None, "Link invalid or service unreachable"
+
+
+def _failed_resume_review(message: str) -> ReviewResult:
+    return ReviewResult(
+        score=0,
+        page_count=1,
+        is_one_page=True,
+        is_ats_friendly=False,
+        uses_action_verbs=False,
+        has_spelling_or_grammar_issues=False,
+        has_clean_visual_layout=False,
+        specific_fixes=[message],
+    )
+
+
+def _failed_github_review(message: str) -> GithubReview:
+    return GithubReview(
+        score=0,
+        has_pinned_repos=False,
+        has_recent_commit_activity=False,
+        has_committed_secrets=False,
+        has_unit_tests=False,
+        has_ci_cd=False,
+        has_architecture_diagrams=False,
+        code_quality_score=0,
+        specific_fixes=[message],
+    )
+
+
+async def _prepare_resume_context(
+    resume: UploadFile | None,
+) -> tuple[ExtractedPdf | None, str | None, str]:
+    if resume is None or not getattr(resume, "filename", None):
+        return None, None, ""
+    try:
+        extracted = await extract_pdf_text(resume)
+        return extracted, None, extracted.text
+    except HTTPException as exc:
+        return None, str(exc.detail), ""
+    except Exception as exc:
+        return None, f"Link invalid or service unreachable: {exc}", ""
+
+
+async def _run_resume_evaluation(
+    resume: UploadFile | None,
+    pre_extracted_resume: ExtractedPdf | None,
+    pre_resume_error: str | None,
+) -> tuple[ReviewResult, str | None, str]:
+    if pre_resume_error is not None:
+        return (
+            _failed_resume_review(f"Resume could not be fully parsed: {pre_resume_error}"),
+            pre_resume_error,
+            "",
+        )
+    if pre_extracted_resume is not None:
+        if not pre_extracted_resume.text.strip():
+            return (
+                ReviewResult(
+                    score=0,
+                    page_count=pre_extracted_resume.page_count,
+                    is_one_page=pre_extracted_resume.page_count == 1,
+                    is_ats_friendly=False,
+                    uses_action_verbs=False,
+                    has_spelling_or_grammar_issues=False,
+                    has_clean_visual_layout=False,
+                    specific_fixes=[
+                        "Resume document is empty or unreadable. Please upload a valid text-based PDF or DOCX."
+                    ],
+                ),
+                "Resume document is empty or unreadable.",
+                "",
+            )
+        try:
+            review = await asyncio.to_thread(
+                evaluate_text,
+                pre_extracted_resume.text,
+                pre_extracted_resume.page_count,
+                layout_geometry=pre_extracted_resume.layout_geometry,
+            )
+            return review, None, pre_extracted_resume.text
+        except Exception as exc:
+            logger.warning("Resume evaluation encountered an issue: %s", exc)
+            return (
+                ReviewResult(
+                    score=0,
+                    page_count=pre_extracted_resume.page_count,
+                    is_one_page=pre_extracted_resume.page_count == 1,
+                    is_ats_friendly=False,
+                    uses_action_verbs=False,
+                    has_spelling_or_grammar_issues=False,
+                    has_clean_visual_layout=False,
+                    specific_fixes=[f"Resume evaluation encountered an issue: {exc}"],
+                ),
+                str(exc),
+                pre_extracted_resume.text,
+            )
+    return await _evaluate_resume_pillar(resume)
+
+
+def _unpack_resume_result(raw: object) -> tuple[ReviewResult, str | None]:
+    if isinstance(raw, BaseException):
+        logger.error("Resume analysis crashed with exception: %s", raw, exc_info=True)
+        err = f"Link invalid or service unreachable: {raw}"
+        return _failed_resume_review(err), err
+    review, error, _ = raw  # type: ignore[misc]
+    return review, error
+
+
+def _unpack_github_result(raw: object) -> tuple[GithubReview | None, str | None]:
+    if isinstance(raw, BaseException):
+        logger.error("GitHub analysis crashed with exception: %s", raw, exc_info=True)
+        return (
+            _failed_github_review(
+                "Link invalid or service unreachable: GitHub profile not found or could not be verified."
+            ),
+            "Link invalid or service unreachable",
+        )
+    return raw  # type: ignore[return-value]
+
+
+def _unpack_leetcode_result(raw: object, clean_leetcode: str) -> tuple[LeetCodeReview | None, str | None]:
+    if isinstance(raw, BaseException):
+        logger.error("LeetCode analysis crashed with exception: %s", raw, exc_info=True)
+        return (
+            LeetCodeReview(
+                username=clean_leetcode,
+                exists=False,
+                score=0,
+                error="Link invalid or service unreachable",
+            ),
+            "Link invalid or service unreachable",
+        )
+    return raw  # type: ignore[return-value]
+
+
+def _unpack_linkedin_result(raw: object) -> tuple[LinkedInReviewResult | None, str | None]:
+    if isinstance(raw, BaseException):
+        logger.error("LinkedIn analysis crashed with exception: %s", raw, exc_info=True)
+        return None, "Link invalid or service unreachable"
+    return raw  # type: ignore[return-value]
+
+
+def _build_analyze_response(
+    resume_review: ReviewResult,
+    github_review: GithubReview | None,
+    linkedin_review: LinkedInReviewResult | None,
+    leetcode_review: LeetCodeReview | None,
+    resume_context: str,
+    resume_error: str | None,
+    github_error: str | None,
+    linkedin_error: str | None,
+    leetcode_error: str | None,
+) -> AnalyzeProfileResponse:
+    scores = [resume_review.score]
+    if github_review is not None:
+        scores.append(github_review.score)
+    if linkedin_review is not None:
+        scores.append(linkedin_review.score)
+    if leetcode_review is not None:
+        scores.append(leetcode_review.score)
+
+    subtotal_score = round(sum(scores) / len(scores), 2) if scores else 0.0
+    extracted_projects = extract_projects_from_resume_text(resume_context)
+
+    return AnalyzeProfileResponse(
+        resume_review=resume_review,
+        github_review=github_review,
+        linkedin_review=linkedin_review,
+        leetcode_review=leetcode_review,
+        extracted_projects=extracted_projects,
+        document_review_subtotal=subtotal_score,
+        total_readiness_score=subtotal_score,
+        resume_error=resume_error,
+        github_error=github_error,
+        linkedin_error=linkedin_error,
+        leetcode_error=leetcode_error,
+    )
+
+
+def _ndjson_line(payload: dict[str, object]) -> bytes:
+    return (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+
+
 @app.post("/analyze", response_model=AnalyzeProfileResponse, include_in_schema=False)
 @app.post("/analyze-profile", response_model=AnalyzeProfileResponse)
 async def analyze_profile(
@@ -590,167 +811,28 @@ async def analyze_profile(
         clean_github = extract_github_username(github_username)
         clean_leetcode = extract_leetcode_username(leetcode_url) or (leetcode_url or "").strip()
 
-        # If resume is provided, parse text quickly so LinkedIn can use it for cross-check context
-        resume_context = ""
-        pre_extracted_resume: ExtractedPdf | None = None
-        pre_resume_error: str | None = None
-        if resume is not None and getattr(resume, "filename", None):
-            try:
-                pre_extracted_resume = await extract_pdf_text(resume)
-                resume_context = pre_extracted_resume.text
-            except HTTPException as exc:
-                pre_resume_error = str(exc.detail)
-            except Exception as exc:
-                pre_resume_error = f"Link invalid or service unreachable: {exc}"
-
-        async def _run_resume() -> tuple[ReviewResult, str | None, str]:
-            if pre_resume_error is not None:
-                return (
-                    ReviewResult(
-                        score=0,
-                        page_count=1,
-                        is_one_page=True,
-                        is_ats_friendly=False,
-                        uses_action_verbs=False,
-                        has_spelling_or_grammar_issues=False,
-                        has_clean_visual_layout=False,
-                        specific_fixes=[f"Resume could not be fully parsed: {pre_resume_error}"],
-                    ),
-                    pre_resume_error,
-                    "",
-                )
-            if pre_extracted_resume is not None:
-                if not pre_extracted_resume.text.strip():
-                    return (
-                        ReviewResult(
-                            score=0,
-                            page_count=pre_extracted_resume.page_count,
-                            is_one_page=pre_extracted_resume.page_count == 1,
-                            is_ats_friendly=False,
-                            uses_action_verbs=False,
-                            has_spelling_or_grammar_issues=False,
-                            has_clean_visual_layout=False,
-                            specific_fixes=["Resume document is empty or unreadable. Please upload a valid text-based PDF or DOCX."],
-                        ),
-                        "Resume document is empty or unreadable.",
-                        "",
-                    )
-                try:
-                    review = await asyncio.to_thread(
-                        evaluate_text,
-                        pre_extracted_resume.text,
-                        pre_extracted_resume.page_count,
-                        layout_geometry=pre_extracted_resume.layout_geometry,
-                    )
-                    return review, None, pre_extracted_resume.text
-                except Exception as exc:
-                    logger.warning("Resume evaluation encountered an issue: %s", exc)
-                    return (
-                        ReviewResult(
-                            score=0,
-                            page_count=pre_extracted_resume.page_count,
-                            is_one_page=pre_extracted_resume.page_count == 1,
-                            is_ats_friendly=False,
-                            uses_action_verbs=False,
-                            has_spelling_or_grammar_issues=False,
-                            has_clean_visual_layout=False,
-                            specific_fixes=[f"Resume evaluation encountered an issue: {exc}"],
-                        ),
-                        str(exc),
-                        pre_extracted_resume.text,
-                    )
-            return await _evaluate_resume_pillar(resume)
+        pre_extracted_resume, pre_resume_error, resume_context = await _prepare_resume_context(resume)
 
         # Run independent pillars in parallel
         results = await asyncio.gather(
-            _run_resume(),
+            _run_resume_evaluation(resume, pre_extracted_resume, pre_resume_error),
             _evaluate_github_pillar(clean_github, force_refresh),
             _evaluate_leetcode_pillar(clean_leetcode),
             _evaluate_linkedin_pillar(linkedin_pdf, resume_context=resume_context),
             return_exceptions=True,
         )
 
-        # 1. Unpack Resume
-        resume_res = results[0]
-        if isinstance(resume_res, Exception):
-            logger.error("Resume analysis crashed with exception: %s", resume_res, exc_info=True)
-            resume_error = f"Link invalid or service unreachable: {resume_res}"
-            resume_review = ReviewResult(
-                score=0,
-                page_count=1,
-                is_one_page=True,
-                is_ats_friendly=False,
-                uses_action_verbs=False,
-                has_spelling_or_grammar_issues=False,
-                has_clean_visual_layout=False,
-                specific_fixes=[resume_error],
-            )
-        else:
-            resume_review, resume_error, _ = resume_res
+        resume_review, resume_error = _unpack_resume_result(results[0])
+        github_review, github_error = _unpack_github_result(results[1])
+        leetcode_review, leetcode_error = _unpack_leetcode_result(results[2], clean_leetcode)
+        linkedin_review, linkedin_error = _unpack_linkedin_result(results[3])
 
-        # 2. Unpack GitHub
-        github_res = results[1]
-        if isinstance(github_res, Exception):
-            logger.error("GitHub analysis crashed with exception: %s", github_res, exc_info=True)
-            github_error = "Link invalid or service unreachable"
-            github_review = GithubReview(
-                score=0,
-                has_pinned_repos=False,
-                has_recent_commit_activity=False,
-                has_committed_secrets=False,
-                has_unit_tests=False,
-                has_ci_cd=False,
-                has_architecture_diagrams=False,
-                code_quality_score=0,
-                specific_fixes=["Link invalid or service unreachable: GitHub profile not found or could not be verified."],
-            )
-        else:
-            github_review, github_error = github_res
-
-        # 3. Unpack LeetCode
-        leetcode_res = results[2]
-        if isinstance(leetcode_res, Exception):
-            logger.error("LeetCode analysis crashed with exception: %s", leetcode_res, exc_info=True)
-            leetcode_error = "Link invalid or service unreachable"
-            leetcode_review = LeetCodeReview(
-                username=clean_leetcode,
-                exists=False,
-                score=0,
-                error="Link invalid or service unreachable",
-            )
-        else:
-            leetcode_review, leetcode_error = leetcode_res
-
-        # 4. Unpack LinkedIn
-        linkedin_res = results[3]
-        if isinstance(linkedin_res, Exception):
-            logger.error("LinkedIn analysis crashed with exception: %s", linkedin_res, exc_info=True)
-            linkedin_error = "Link invalid or service unreachable"
-            linkedin_review = None
-        else:
-            linkedin_review, linkedin_error = linkedin_res
-
-        # Subtotal calculation over available document reviews
-        scores = [resume_review.score]
-        if github_review is not None:
-            scores.append(github_review.score)
-        if linkedin_review is not None:
-            scores.append(linkedin_review.score)
-        if leetcode_review is not None:
-            scores.append(leetcode_review.score)
-
-        subtotal_score = round(sum(scores) / len(scores), 2) if scores else 0.0
-
-        extracted_projects = extract_projects_from_resume_text(resume_context)
-
-        return AnalyzeProfileResponse(
+        return _build_analyze_response(
             resume_review=resume_review,
             github_review=github_review,
             linkedin_review=linkedin_review,
             leetcode_review=leetcode_review,
-            extracted_projects=extracted_projects,
-            document_review_subtotal=subtotal_score,
-            total_readiness_score=subtotal_score,
+            resume_context=resume_context,
             resume_error=resume_error,
             github_error=github_error,
             linkedin_error=linkedin_error,
@@ -759,18 +841,8 @@ async def analyze_profile(
 
     except Exception as fatal_exc:
         logger.error("Fatal error in analyze_profile: %s", fatal_exc, exc_info=True)
-        fallback_resume = ReviewResult(
-            score=0,
-            page_count=1,
-            is_one_page=True,
-            is_ats_friendly=False,
-            uses_action_verbs=False,
-            has_spelling_or_grammar_issues=False,
-            has_clean_visual_layout=False,
-            specific_fixes=[f"Analysis degraded gracefully: {fatal_exc}"],
-        )
         return AnalyzeProfileResponse(
-            resume_review=fallback_resume,
+            resume_review=_failed_resume_review(f"Analysis degraded gracefully: {fatal_exc}"),
             github_review=None,
             linkedin_review=None,
             leetcode_review=None,
@@ -781,3 +853,205 @@ async def analyze_profile(
             linkedin_error=None,
             leetcode_error=None,
         )
+
+
+@app.post("/analyze-profile/stream")
+async def analyze_profile_stream(
+    request: Request,
+    resume: Annotated[UploadFile | None, File()] = None,
+    resume_path: Annotated[str | None, Form()] = None,
+    github_username: Annotated[str | None, Form()] = "",
+    linkedin_pdf: Annotated[UploadFile | None, File()] = None,
+    leetcode_url: Annotated[str | None, Form()] = None,
+    force_refresh: Annotated[bool, Form()] = False,
+    _auth: Annotated[str, Depends(verify_service_token)] = "authorized",
+) -> StreamingResponse:
+    """Progressive NDJSON profile analyzer streaming each pillar as soon as it finishes."""
+    _ = resume_path
+    if force_refresh:
+        logger.info("Forced streaming profile refresh requested; bypassing persisted analysis results.")
+
+    clean_github = extract_github_username(github_username)
+    clean_leetcode = extract_leetcode_username(leetcode_url) or (leetcode_url or "").strip()
+
+    # Read uploaded files before entering StreamingResponse so Starlette never closes them mid-stream.
+    pre_extracted_resume, pre_resume_error, resume_context = await _prepare_resume_context(resume)
+    has_resume_upload = resume is not None and bool(getattr(resume, "filename", None))
+
+    linkedin_bytes: bytes | None = None
+    linkedin_filename = ""
+    linkedin_pre_error: str | None = None
+    has_linkedin_upload = linkedin_pdf is not None and bool(getattr(linkedin_pdf, "filename", None))
+    if has_linkedin_upload and linkedin_pdf is not None:
+        try:
+            linkedin_bytes, linkedin_filename = await _read_upload_bytes(linkedin_pdf)
+        except HTTPException as exc:
+            linkedin_pre_error = str(exc.detail)
+        except Exception as exc:
+            linkedin_pre_error = f"Link invalid or service unreachable: {exc}"
+
+    async def event_stream() -> AsyncIterator[bytes]:
+        pillar_statuses: dict[str, str] = {
+            "resume": "running",
+            "github": "running" if clean_github else "skipped",
+            "leetcode": "running" if clean_leetcode else "skipped",
+            "linkedin": "running" if has_linkedin_upload else "skipped",
+        }
+        yield _ndjson_line({
+            "type": "started",
+            "pillars": pillar_statuses,
+        })
+
+        resume_review = _failed_resume_review("No resume document provided.")
+        resume_error: str | None = None if has_resume_upload else "No resume document provided."
+        github_review: GithubReview | None = None
+        github_error: str | None = None
+        leetcode_review: LeetCodeReview | None = None
+        leetcode_error: str | None = None
+        linkedin_review: LinkedInReviewResult | None = None
+        linkedin_error: str | None = None
+
+        started_at: dict[str, float] = {}
+        task_to_pillar: dict[asyncio.Task[object], str] = {}
+        pending: set[asyncio.Task[object]] = set()
+
+        def _launch(pillar: str, coro: object) -> None:
+            started_at[pillar] = time.monotonic()
+            task: asyncio.Task[object] = asyncio.create_task(coro)  # type: ignore[arg-type]
+            task_to_pillar[task] = pillar
+            pending.add(task)
+
+        try:
+            _launch(
+                "resume",
+                _run_resume_evaluation(
+                    resume if not has_resume_upload else None,
+                    pre_extracted_resume,
+                    pre_resume_error,
+                ),
+            )
+            if clean_github:
+                _launch("github", _evaluate_github_pillar(clean_github, force_refresh))
+            if clean_leetcode:
+                _launch("leetcode", _evaluate_leetcode_pillar(clean_leetcode))
+            if has_linkedin_upload:
+                _launch(
+                    "linkedin",
+                    _evaluate_linkedin_bytes_pillar(
+                        linkedin_bytes,
+                        linkedin_filename,
+                        linkedin_pre_error,
+                        resume_context=resume_context,
+                    ),
+                )
+
+            while pending:
+                if await request.is_disconnected():
+                    logger.info("Streaming profile analysis cancelled by disconnected client.")
+                    return
+
+                done, pending = await asyncio.wait(
+                    pending,
+                    timeout=0.2,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    continue
+
+                for task in done:
+                    pillar = task_to_pillar[task]
+                    duration_ms = round((time.monotonic() - started_at[pillar]) * 1000)
+                    try:
+                        raw: object = task.result()
+                    except BaseException as exc:
+                        raw = exc
+
+                    if pillar == "resume":
+                        resume_review, resume_error = _unpack_resume_result(raw)
+                        yield _ndjson_line({
+                            "type": "pillar",
+                            "pillar": "resume",
+                            "status": "error" if resume_error else "completed",
+                            "data": resume_review.model_dump(),
+                            "error": resume_error,
+                            "duration_ms": duration_ms,
+                        })
+                    elif pillar == "github":
+                        github_review, github_error = _unpack_github_result(raw)
+                        gh_status = "error" if github_error else ("skipped" if github_review is None else "completed")
+                        yield _ndjson_line({
+                            "type": "pillar",
+                            "pillar": "github",
+                            "status": gh_status,
+                            "data": github_review.model_dump() if github_review is not None else None,
+                            "error": github_error,
+                            "duration_ms": duration_ms,
+                        })
+                    elif pillar == "leetcode":
+                        leetcode_review, leetcode_error = _unpack_leetcode_result(raw, clean_leetcode)
+                        lc_status = "error" if leetcode_error else ("skipped" if leetcode_review is None else "completed")
+                        yield _ndjson_line({
+                            "type": "pillar",
+                            "pillar": "leetcode",
+                            "status": lc_status,
+                            "data": leetcode_review.model_dump() if leetcode_review is not None else None,
+                            "error": leetcode_error,
+                            "duration_ms": duration_ms,
+                        })
+                    elif pillar == "linkedin":
+                        linkedin_review, linkedin_error = _unpack_linkedin_result(raw)
+                        li_status = "error" if linkedin_error else ("skipped" if linkedin_review is None else "completed")
+                        yield _ndjson_line({
+                            "type": "pillar",
+                            "pillar": "linkedin",
+                            "status": li_status,
+                            "data": linkedin_review.model_dump() if linkedin_review is not None else None,
+                            "error": linkedin_error,
+                            "duration_ms": duration_ms,
+                        })
+
+            if await request.is_disconnected():
+                logger.info("Streaming profile analysis cancelled before emitting final result.")
+                return
+
+            response_model = _build_analyze_response(
+                resume_review=resume_review,
+                github_review=github_review,
+                linkedin_review=linkedin_review,
+                leetcode_review=leetcode_review,
+                resume_context=resume_context,
+                resume_error=resume_error,
+                github_error=github_error,
+                linkedin_error=linkedin_error,
+                leetcode_error=leetcode_error,
+            )
+            yield _ndjson_line({
+                "type": "complete",
+                "result": response_model.model_dump(),
+            })
+        except asyncio.CancelledError:
+            logger.info("Streaming profile analysis task cancelled.")
+            raise
+        except Exception as fatal_exc:
+            logger.error("Fatal error in analyze_profile_stream: %s", fatal_exc, exc_info=True)
+            yield _ndjson_line({
+                "type": "error",
+                "error": str(fatal_exc),
+            })
+        finally:
+            if pending:
+                for task in pending:
+                    task.cancel()
+                try:
+                    await asyncio.wait(pending, timeout=0.05)
+                except asyncio.CancelledError:
+                    pass
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-store, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )

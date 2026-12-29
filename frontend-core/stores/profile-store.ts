@@ -5,9 +5,16 @@ import {
   isRecord,
   normalizeProfileReviewRecord,
   normalizeUserProfile,
-  PROFILE_SELECT_COLUMNS,
 } from '@/lib/profile-adapters';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase-client';
+import {
+  ANALYSIS_PILLAR_KEYS,
+  createInitialPillarsState,
+  parseNdjsonLines,
+  type AnalysisPillarsMap,
+  type AnalysisStageKey,
+  type ProfileAnalysisStreamEvent,
+} from '@/lib/profile-analysis-stream';
 import type { CandidateProfileReviewRecord, UserProfile } from '@/types';
 import type { ReadinessScore } from '@/types';
 import { normalizeReadinessScore } from '@/lib/data-adapters';
@@ -19,9 +26,42 @@ interface ProfileState {
   isLoading: boolean;
   isAnalyzing: boolean;
   error: string | null;
+  analysisStage: AnalysisStageKey | null;
+  analysisMessage: string | null;
+  analysisPillars: AnalysisPillarsMap;
   hydrate: (userId: string) => Promise<void>;
   analyze: (userId: string) => Promise<boolean>;
+  cancelAnalysis: () => void;
   reset: () => void;
+}
+
+let activeAnalysisController: AbortController | null = null;
+let activeStreamReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+let activeAnalysisRunId = 0;
+
+function markInFlightPillars(
+  pillars: AnalysisPillarsMap,
+  nextStatus: 'cancelled' | 'error',
+  message: string,
+): AnalysisPillarsMap {
+  const updated: AnalysisPillarsMap = { ...pillars };
+  for (const key of ANALYSIS_PILLAR_KEYS) {
+    if (updated[key].status === 'queued' || updated[key].status === 'running') {
+      updated[key] = {
+        ...updated[key],
+        status: nextStatus,
+        message: nextStatus === 'cancelled' ? message : updated[key].message,
+        error: nextStatus === 'error' ? message : updated[key].error,
+      };
+    }
+  }
+  return updated;
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof DOMException && error.name === 'AbortError') return true;
+  return error instanceof Error && error.name === 'AbortError';
 }
 
 export const useProfileStore = create<ProfileState>((set, get) => ({
@@ -31,6 +71,9 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
   isLoading: false,
   isAnalyzing: false,
   error: null,
+  analysisStage: null,
+  analysisMessage: null,
+  analysisPillars: createInitialPillarsState(),
 
   hydrate: async (userId) => {
     if (!isSupabaseConfigured) {
@@ -71,42 +114,12 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
 
   analyze: async (userId) => {
     if (get().isAnalyzing) return false;
-    set({ isAnalyzing: true, error: null });
-    try {
-      let sessionToken = '';
-      if (isSupabaseConfigured) {
-        try {
-          const sessionRes = await supabase.auth.getSession();
-          sessionToken = sessionRes.data.session?.access_token || '';
-        } catch {
-          // Ignore session fetch errors
-        }
-      }
-      const response = await fetch('/api/profile-review/analyze', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-store',
-          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-        },
-        cache: 'no-store',
-        body: JSON.stringify({
-          userId,
-          force_refresh: true,
-          requestedAt: new Date().toISOString(),
-        }),
-      });
-      const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        const message = isRecord(payload) && 'error' in payload
-          ? String(payload.error)
-          : 'Profile analysis failed.';
-        throw new Error(message);
-      }
-      if (!isRecord(payload) || payload.success !== true) {
-        throw new Error('Profile analysis returned an invalid response.');
-      }
+    const runId = ++activeAnalysisRunId;
+    const controller = new AbortController();
+    activeAnalysisController = controller;
 
+    const finalizeSuccess = async (payload: Record<string, unknown>, message: string): Promise<boolean> => {
+      if (runId !== activeAnalysisRunId) return false;
       const readiness = normalizeReadinessScore(payload.readiness);
       const updatedAt = isRecord(payload.readiness) && typeof payload.readiness.updated_at === 'string'
         ? payload.readiness.updated_at
@@ -121,6 +134,8 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       set({
         readiness: readiness ?? get().readiness,
         review: review ?? get().review,
+        analysisStage: 'complete',
+        analysisMessage: message,
       });
 
       try {
@@ -128,14 +143,262 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       } catch {
         // Hydration error is non-blocking since state is already populated from the analysis payload
       }
-      return true;
+      return runId === activeAnalysisRunId;
+    };
+
+    const applyStreamEvent = (event: ProfileAnalysisStreamEvent): void => {
+      if (runId !== activeAnalysisRunId) return;
+      switch (event.type) {
+        case 'started':
+          set({
+            analysisStage: event.stage,
+            analysisMessage: event.message,
+            analysisPillars: event.pillars,
+          });
+          break;
+        case 'stage':
+          set({
+            analysisStage: event.stage,
+            analysisMessage: event.message,
+          });
+          break;
+        case 'pillar':
+          set((state) => ({
+            analysisPillars: {
+              ...state.analysisPillars,
+              [event.pillar]: {
+                status: event.status,
+                score: event.score,
+                error: event.error,
+                durationMs: event.durationMs,
+                message: event.message,
+              },
+            },
+          }));
+          break;
+        case 'cancelled':
+          set((state) => ({
+            analysisStage: 'cancelled',
+            analysisMessage: event.message,
+            analysisPillars: markInFlightPillars(state.analysisPillars, 'cancelled', 'Cancelled before completion'),
+            error: null,
+          }));
+          break;
+        case 'error':
+          set((state) => ({
+            analysisStage: 'error',
+            analysisMessage: event.error,
+            analysisPillars: markInFlightPillars(state.analysisPillars, 'error', event.error),
+            error: event.error,
+          }));
+          break;
+        case 'complete':
+          break;
+      }
+    };
+
+    set({
+      isAnalyzing: true,
+      error: null,
+      analysisStage: 'preparing',
+      analysisMessage: 'Starting profile analysis…',
+      analysisPillars: createInitialPillarsState(),
+    });
+
+    try {
+      let sessionToken = '';
+      if (isSupabaseConfigured) {
+        try {
+          const sessionRes = await supabase.auth.getSession();
+          sessionToken = sessionRes.data.session?.access_token || '';
+        } catch {
+          // Ignore session fetch errors
+        }
+      }
+
+      if (runId !== activeAnalysisRunId) return false;
+
+      const response = await fetch('/api/profile-review/analyze', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson',
+          'Cache-Control': 'no-store',
+          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+        body: JSON.stringify({
+          userId,
+          force_refresh: true,
+          stream: true,
+          requestedAt: new Date().toISOString(),
+        }),
+      });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null);
+        const message = isRecord(payload) && 'error' in payload
+          ? String(payload.error)
+          : 'Profile analysis failed.';
+        throw new Error(message);
+      }
+
+      if (contentType.includes('application/x-ndjson') && response.body) {
+        const reader = response.body.getReader();
+        activeStreamReader = reader;
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let completedPayload: Record<string, unknown> | null = null;
+        let completedMessage = 'Profile updated and scores recalculated successfully.';
+        let wasCancelled = false;
+        let streamErrorMessage: string | null = null;
+
+        try {
+          while (true) {
+            if (runId !== activeAnalysisRunId) {
+              await reader.cancel().catch(() => {});
+              return false;
+            }
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const { events, rest, errors } = parseNdjsonLines(buffer);
+            buffer = rest;
+            if (errors.length > 0) {
+              throw new Error(errors[0]);
+            }
+            for (const event of events) {
+              if (event.type === 'complete') {
+                completedPayload = event.payload;
+                completedMessage = event.message;
+              } else if (event.type === 'cancelled') {
+                wasCancelled = true;
+                applyStreamEvent(event);
+              } else if (event.type === 'error') {
+                streamErrorMessage = event.error;
+                applyStreamEvent(event);
+              } else {
+                applyStreamEvent(event);
+              }
+            }
+          }
+        } finally {
+          if (activeStreamReader === reader) {
+            activeStreamReader = null;
+          }
+        }
+
+        if (buffer.trim()) {
+          const { events, errors } = parseNdjsonLines(`${buffer}\n`);
+          if (errors.length > 0) {
+            throw new Error(errors[0]);
+          }
+          for (const event of events) {
+            if (event.type === 'complete') {
+              completedPayload = event.payload;
+              completedMessage = event.message;
+            } else if (event.type === 'cancelled') {
+              wasCancelled = true;
+              applyStreamEvent(event);
+            } else if (event.type === 'error') {
+              streamErrorMessage = event.error;
+              applyStreamEvent(event);
+            } else {
+              applyStreamEvent(event);
+            }
+          }
+        }
+
+        if (wasCancelled || runId !== activeAnalysisRunId) {
+          return false;
+        }
+        if (streamErrorMessage) {
+          return false;
+        }
+        if (!completedPayload || completedPayload.success !== true) {
+          throw new Error('Analysis stream ended before completing.');
+        }
+
+        return await finalizeSuccess(completedPayload, completedMessage);
+      }
+
+      const payload: unknown = await response.json().catch(() => null);
+      if (!isRecord(payload) || payload.success !== true) {
+        throw new Error('Profile analysis returned an invalid response.');
+      }
+
+      return await finalizeSuccess(payload, 'Profile updated and scores recalculated successfully.');
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Profile analysis failed.' });
+      if (runId !== activeAnalysisRunId) {
+        return false;
+      }
+      if (isAbortError(error, controller.signal)) {
+        set((state) => ({
+          analysisStage: 'cancelled',
+          analysisMessage: 'Analysis cancelled. Previously saved scores remain unchanged.',
+          analysisPillars: markInFlightPillars(state.analysisPillars, 'cancelled', 'Cancelled before completion'),
+          error: null,
+        }));
+        return false;
+      }
+      const message = error instanceof Error ? error.message : 'Profile analysis failed.';
+      set((state) => ({
+        error: message,
+        analysisStage: 'error',
+        analysisMessage: message,
+        analysisPillars: markInFlightPillars(state.analysisPillars, 'error', message),
+      }));
       return false;
     } finally {
-      set({ isAnalyzing: false });
+      if (activeAnalysisController === controller) {
+        activeAnalysisController = null;
+      }
+      if (runId === activeAnalysisRunId) {
+        set({ isAnalyzing: false });
+      }
     }
   },
 
-  reset: () => set({ profile: null, review: null, readiness: null, isLoading: false, isAnalyzing: false, error: null }),
+  cancelAnalysis: () => {
+    if (!activeAnalysisController && !activeStreamReader) return;
+    const controller = activeAnalysisController;
+    const reader = activeStreamReader;
+    activeAnalysisController = null;
+    activeStreamReader = null;
+    activeAnalysisRunId += 1;
+    controller?.abort();
+    void reader?.cancel().catch(() => {});
+    set((state) => ({
+      isAnalyzing: false,
+      analysisStage: 'cancelled',
+      analysisMessage: 'Analysis cancelled. Previously saved scores remain unchanged.',
+      analysisPillars: markInFlightPillars(state.analysisPillars, 'cancelled', 'Cancelled before completion'),
+      error: null,
+    }));
+  },
+
+  reset: () => {
+    if (activeAnalysisController) {
+      activeAnalysisController.abort();
+      activeAnalysisController = null;
+    }
+    if (activeStreamReader) {
+      void activeStreamReader.cancel().catch(() => {});
+      activeStreamReader = null;
+    }
+    activeAnalysisRunId += 1;
+    set({
+      profile: null,
+      review: null,
+      readiness: null,
+      isLoading: false,
+      isAnalyzing: false,
+      error: null,
+      analysisStage: null,
+      analysisMessage: null,
+      analysisPillars: createInitialPillarsState(),
+    });
+  },
 }));
