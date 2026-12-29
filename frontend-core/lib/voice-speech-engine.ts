@@ -2,6 +2,13 @@
 
 import { questionBank } from '@/lib/fixtures/interview-questions';
 import type { LiveKitQuestionPayload, LiveKitResultsPayload, LiveKitTranscriptEntry } from '@/types';
+import {
+  DEFAULT_SPEECH_RATE,
+  DEFAULT_VOICE_LOCALE,
+  clampSpeechRate,
+  resolveVoiceLocale,
+  selectPreferredVoice,
+} from '@/lib/voice-telemetry';
 
 export interface VoicePlanItem {
   id: string;
@@ -553,13 +560,28 @@ export function getConversationalClosing(): string {
   return 'Fantastic job! That concludes all questions for our Round 1 technical viva. Please proceed to Round 2 in the Monaco IDE, where you will write actual code, and the platform will parse execution results to grade your algorithmic efficiency.';
 }
 
+export interface VoiceSynthesizerConfig {
+  locale?: string;
+  rate?: number;
+  voiceName?: string | null;
+}
+
 export class BrowserSpeechSynthesizer {
   private levelInterval: number | null = null;
   private currentUtterance: SpeechSynthesisUtterance | null = null;
   private isMuted = false;
+  private isSpeakingNow = false;
   private cachedVoices: SpeechSynthesisVoice[] = [];
+  private locale: string;
+  private rate: number;
+  private voiceName: string | null;
 
-  constructor() {
+  constructor(config?: VoiceSynthesizerConfig) {
+    const browserLocale = typeof navigator !== 'undefined' ? navigator.language : undefined;
+    this.locale = resolveVoiceLocale(config?.locale, browserLocale);
+    this.rate = clampSpeechRate(config?.rate ?? DEFAULT_SPEECH_RATE);
+    this.voiceName = config?.voiceName ?? null;
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.cachedVoices = window.speechSynthesis.getVoices();
       window.speechSynthesis.onvoiceschanged = () => {
@@ -568,25 +590,70 @@ export class BrowserSpeechSynthesizer {
     }
   }
 
+  public configure(config: VoiceSynthesizerConfig): void {
+    if (config.locale !== undefined) {
+      const browserLocale = typeof navigator !== 'undefined' ? navigator.language : undefined;
+      this.locale = resolveVoiceLocale(config.locale, browserLocale);
+    }
+    if (config.rate !== undefined) {
+      this.rate = clampSpeechRate(config.rate);
+    }
+    if (config.voiceName !== undefined) {
+      this.voiceName = config.voiceName;
+    }
+  }
+
+  public getLocale(): string {
+    return this.locale;
+  }
+
+  public getRate(): number {
+    return this.rate;
+  }
+
+  public getVoiceName(): string | null {
+    return this.voiceName;
+  }
+
+  public getAvailableVoices(localeFilter?: string): Array<{ name: string; lang: string }> {
+    const voices =
+      this.cachedVoices.length > 0
+        ? this.cachedVoices
+        : typeof window !== 'undefined' && 'speechSynthesis' in window
+        ? window.speechSynthesis.getVoices()
+        : [];
+    const targetPrefix = (localeFilter ?? this.locale).split('-')[0].toLowerCase();
+    return voices
+      .filter((voice) => voice.lang.toLowerCase().startsWith(targetPrefix))
+      .map((voice) => ({ name: voice.name, lang: voice.lang }));
+  }
+
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
     if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       this.stopLevelInterval();
+      this.isSpeakingNow = false;
     }
   }
 
-  public stop(): void {
+  public stop(): boolean {
+    const wasSpeaking = this.isSpeakingNow || this.currentUtterance !== null;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     this.stopLevelInterval();
     this.currentUtterance = null;
+    this.isSpeakingNow = false;
+    return wasSpeaking;
   }
 
   public speak(
     text: string,
     options?: {
+      locale?: string;
+      rate?: number;
+      voiceName?: string | null;
       onStart?: () => void;
       onEnd?: () => void;
       onError?: () => void;
@@ -607,40 +674,33 @@ export class BrowserSpeechSynthesizer {
       window.speechSynthesis.cancel();
       this.stopLevelInterval();
 
+      const browserLocale = typeof navigator !== 'undefined' ? navigator.language : undefined;
+      const effectiveLocale = options?.locale
+        ? resolveVoiceLocale(options.locale, browserLocale)
+        : this.locale;
+      const effectiveRate = options?.rate !== undefined ? clampSpeechRate(options.rate) : this.rate;
+      const effectiveVoiceName = options?.voiceName !== undefined ? options.voiceName : this.voiceName;
+
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'en-US';
-      // Human, natural conversational rate and pitch
-      utterance.rate = 0.96;
+      utterance.lang = effectiveLocale || DEFAULT_VOICE_LOCALE;
+      utterance.rate = effectiveRate;
       utterance.pitch = 1.02;
 
-      // Select most natural English voice available
       const voices = this.cachedVoices.length > 0 ? this.cachedVoices : window.speechSynthesis.getVoices();
-      const preferredVoice =
-        voices.find(
-          (v) =>
-            v.lang.startsWith('en') &&
-            (v.name.includes('Google US English') ||
-              v.name.includes('Samantha') ||
-              v.name.includes('Karen') ||
-              v.name.includes('Victoria') ||
-              v.name.includes('Daniel') ||
-              v.name.includes('Serena') ||
-              v.name.includes('Natural') ||
-              v.name.includes('Alex'))
-        ) ||
-        voices.find((v) => v.lang.startsWith('en') && !v.name.includes('Compact')) ||
-        voices.find((v) => v.lang.startsWith('en'));
+      const preferredVoice = selectPreferredVoice(voices, utterance.lang, effectiveVoiceName);
 
       if (preferredVoice) {
         utterance.voice = preferredVoice;
       }
 
       utterance.onstart = () => {
+        this.isSpeakingNow = true;
         options?.onStart?.();
         this.startLevelInterval(options?.onAudioLevel);
       };
 
       utterance.onend = () => {
+        this.isSpeakingNow = false;
         this.stopLevelInterval();
         options?.onAudioLevel?.(0);
         this.currentUtterance = null;
@@ -648,6 +708,7 @@ export class BrowserSpeechSynthesizer {
       };
 
       utterance.onerror = (e) => {
+        this.isSpeakingNow = false;
         this.stopLevelInterval();
         options?.onAudioLevel?.(0);
         this.currentUtterance = null;
@@ -667,6 +728,7 @@ export class BrowserSpeechSynthesizer {
       window.speechSynthesis.speak(utterance);
     } catch (err) {
       console.warn('SpeechSynthesis invocation failed:', err);
+      this.isSpeakingNow = false;
       this.stopLevelInterval();
       options?.onEnd?.();
     }
@@ -693,6 +755,7 @@ export class BrowserSpeechSynthesizer {
 
 interface SpeechRecognitionResultItem {
   transcript: string;
+  confidence?: number;
 }
 
 interface SpeechRecognitionResultEvent {
@@ -701,6 +764,7 @@ interface SpeechRecognitionResultEvent {
     length: number;
     [index: number]: {
       isFinal: boolean;
+      length?: number;
       [index: number]: SpeechRecognitionResultItem;
     };
   };
@@ -719,19 +783,50 @@ interface SpeechRecognitionInstance {
   abort: () => void;
 }
 
+export interface VoiceRecognizerConfig {
+  locale?: string;
+  keyterms?: string[];
+}
+
 export class BrowserSpeechRecognizer {
   private recognition: SpeechRecognitionInstance | null = null;
   private isListening = false;
   private isRecognitionActive = false;
   private onTranscriptCallback: ((text: string, isFinal: boolean) => void) | null = null;
   private onErrorCallback: ((error: string) => void) | null = null;
+  private onSpeechActivityCallback: (() => void) | null = null;
   private restartTimeout: number | null = null;
   private accumulatedFinalText = '';
   private currentFullTranscript = '';
   private consecutiveErrors = 0;
+  private locale: string;
+  private keyterms: string[];
 
-  constructor() {
+  constructor(config?: VoiceRecognizerConfig) {
+    const browserLocale = typeof navigator !== 'undefined' ? navigator.language : undefined;
+    this.locale = resolveVoiceLocale(config?.locale, browserLocale);
+    this.keyterms = config?.keyterms ? [...config.keyterms] : [];
     this.initRecognition();
+  }
+
+  public setLocale(locale: string): void {
+    const browserLocale = typeof navigator !== 'undefined' ? navigator.language : undefined;
+    this.locale = resolveVoiceLocale(locale, browserLocale);
+    if (this.recognition) {
+      this.recognition.lang = this.locale;
+    }
+  }
+
+  public getLocale(): string {
+    return this.locale;
+  }
+
+  public setKeyterms(keyterms: ReadonlyArray<string>): void {
+    this.keyterms = [...keyterms];
+  }
+
+  public getKeyterms(): string[] {
+    return [...this.keyterms];
   }
 
   private initRecognition(): void {
@@ -747,9 +842,8 @@ export class BrowserSpeechRecognizer {
       // True continuous mode ensures the browser does not shut down speech recognition between sentences
       this.recognition.continuous = true;
       this.recognition.interimResults = true;
-      this.recognition.maxAlternatives = 1;
-      const clientLang = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
-      this.recognition.lang = clientLang && clientLang.startsWith('en') ? clientLang : 'en-US';
+      this.recognition.maxAlternatives = 3;
+      this.recognition.lang = this.locale;
 
       this.recognition.onresult = (event: SpeechRecognitionResultEvent) => {
         this.consecutiveErrors = 0;
@@ -765,6 +859,10 @@ export class BrowserSpeechRecognizer {
           } else {
             interimText += (interimText ? ' ' : '') + text.trim();
           }
+        }
+
+        if (interimText || newFinalText) {
+          this.onSpeechActivityCallback?.();
         }
 
         if (newFinalText) {
@@ -884,11 +982,13 @@ export class BrowserSpeechRecognizer {
 
   public start(
     onTranscript: (text: string, isFinal: boolean) => void,
-    onError?: (error: string) => void
+    onError?: (error: string) => void,
+    onSpeechActivity?: () => void
   ): boolean {
     this.consecutiveErrors = 0;
     this.onTranscriptCallback = onTranscript;
     if (onError) this.onErrorCallback = onError;
+    if (onSpeechActivity) this.onSpeechActivityCallback = onSpeechActivity;
     this.isListening = true;
 
     if (!this.recognition) {

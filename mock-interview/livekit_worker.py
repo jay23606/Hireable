@@ -11,7 +11,9 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Mapping
+import re
+import time
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 
 try:
@@ -63,6 +65,237 @@ from scoring.schemas import InterviewContext, SessionConfig
 logger = logging.getLogger("mock-interview")
 server = AgentServer()
 
+SUPPORTED_STT_LOCALES = frozenset({"en", "en-IN", "en-US", "en-GB", "en-AU"})
+DEFAULT_STT_LOCALE = "en-IN"
+DEFAULT_TTS_MODEL = "deepgram/aura-2-thalia-en"
+DEFAULT_SPEECH_RATE = 1.0
+MIN_SPEECH_RATE = 0.6
+MAX_SPEECH_RATE = 1.6
+MAX_VOICE_KEYTERMS = 50
+DEFAULT_CURRENCY_KEYTERMS = (
+    "INR",
+    "rupee",
+    "rupees",
+    "lakh",
+    "lakhs",
+    "crore",
+    "crores",
+    "CTC",
+    "LPA",
+)
+
+
+class StageLatencyTracker:
+    """Track monotonic per-turn voice pipeline latency stages."""
+
+    def __init__(self, clock: Callable[[], float] | None = None) -> None:
+        self._clock: Callable[[], float] = clock or time.monotonic
+        self.turn_id = 1
+        self.marks: dict[str, float] = {}
+        self.history: list[dict[str, object]] = []
+
+    def start_turn(self, turn_id: int | None = None) -> int:
+        self.turn_id = turn_id if turn_id is not None else self.turn_id + 1
+        self.marks = {}
+        return self.turn_id
+
+    def mark(self, stage: str, explicit_sec: float | None = None) -> float:
+        value = explicit_sec if explicit_sec is not None else self._clock()
+        self.marks[stage] = float(value)
+        return self.marks[stage]
+
+    @staticmethod
+    def _delta_ms(start: float | None, end: float | None) -> float | None:
+        if start is None or end is None or end < start:
+            return None
+        return round((end - start) * 1000.0, 2)
+
+    def metrics(self) -> dict[str, float | None]:
+        m = self.marks
+        return {
+            "stt_finalize_ms": self._delta_ms(m.get("last_voiced"), m.get("final_transcript")),
+            "llm_first_token_ms": self._delta_ms(m.get("final_transcript"), m.get("first_token")),
+            "tts_first_chunk_ms": self._delta_ms(
+                m.get("first_token") if "first_token" in m else m.get("final_transcript"),
+                m.get("first_tts"),
+            ),
+            "playback_start_ms": self._delta_ms(
+                m.get("first_tts")
+                if "first_tts" in m
+                else (m.get("first_token") if "first_token" in m else m.get("final_transcript")),
+                m.get("first_playback"),
+            ),
+            "end_to_end_response_ms": self._delta_ms(m.get("last_voiced"), m.get("first_playback")),
+            "interruption_to_silence_ms": self._delta_ms(
+                m.get("interruption_started"),
+                m.get("silence_confirmed"),
+            ),
+        }
+
+    def commit_turn(self) -> dict[str, object]:
+        snapshot: dict[str, object] = {
+            "turn_id": self.turn_id,
+            "marks": dict(self.marks),
+            "metrics": self.metrics(),
+        }
+        self.history.append(snapshot)
+        if len(self.history) > 50:
+            self.history = self.history[-50:]
+        return snapshot
+
+
+def _normalize_stt_locale(raw_locale: object) -> str:
+    if not isinstance(raw_locale, str) or not raw_locale.strip():
+        return DEFAULT_STT_LOCALE
+    cleaned = raw_locale.strip().replace("_", "-")
+    for candidate in SUPPORTED_STT_LOCALES:
+        if candidate.lower() == cleaned.lower():
+            return candidate
+    logger.warning("Unsupported STT locale '%s'; falling back to %s", cleaned, DEFAULT_STT_LOCALE)
+    return DEFAULT_STT_LOCALE
+
+
+def _clamp_speech_rate(raw_rate: object) -> float:
+    if isinstance(raw_rate, bool):
+        return DEFAULT_SPEECH_RATE
+    if isinstance(raw_rate, (int, float)):
+        val = float(raw_rate)
+    elif isinstance(raw_rate, str):
+        try:
+            val = float(raw_rate.strip())
+        except ValueError:
+            return DEFAULT_SPEECH_RATE
+    else:
+        return DEFAULT_SPEECH_RATE
+    return round(min(MAX_SPEECH_RATE, max(MIN_SPEECH_RATE, val)), 2)
+
+
+def _build_voice_keyterms(
+    context: InterviewContext,
+    focus_topics: list[str],
+    extra_terms: object = None,
+) -> list[str]:
+    seen: set[str] = set()
+    terms: list[str] = []
+
+    def add_term(value: object) -> None:
+        if not isinstance(value, str):
+            return
+        cleaned = " ".join(value.strip().split())[:64]
+        if len(cleaned) < 2:
+            return
+        key = cleaned.lower()
+        if key in seen or len(terms) >= MAX_VOICE_KEYTERMS:
+            return
+        seen.add(key)
+        terms.append(cleaned)
+
+    for term in DEFAULT_CURRENCY_KEYTERMS:
+        add_term(term)
+    if context.candidate_name:
+        add_term(context.candidate_name)
+        for part in context.candidate_name.split():
+            add_term(part)
+    if context.target_role:
+        add_term(context.target_role)
+        for token in re.split(r"[\s,/()-]+", context.target_role):
+            add_term(token)
+    for topic in focus_topics:
+        add_term(topic)
+    for skill in context.skills[:10]:
+        add_term(skill)
+    if isinstance(extra_terms, list):
+        for extra in extra_terms:
+            add_term(extra)
+    return terms
+
+
+def _voice_config_from_metadata(
+    metadata: Mapping[str, object],
+    context: InterviewContext,
+    session_config: SessionConfig | None = None,
+) -> dict[str, object]:
+    raw_config = metadata.get("config")
+    cfg = raw_config if isinstance(raw_config, Mapping) else {}
+
+    raw_locale = (
+        cfg.get("locale")
+        or cfg.get("language")
+        or cfg.get("sttLocale")
+        or cfg.get("stt_locale")
+        or metadata.get("locale")
+        or metadata.get("language")
+        or metadata.get("sttLocale")
+        or os.getenv("LIVEKIT_STT_LANGUAGE", DEFAULT_STT_LOCALE)
+    )
+    language = _normalize_stt_locale(raw_locale)
+
+    raw_rate = (
+        cfg.get("speechRate")
+        or cfg.get("speech_rate")
+        or cfg.get("voiceSpeed")
+        or cfg.get("voice_speed")
+        or metadata.get("speechRate")
+        or metadata.get("speech_rate")
+        or os.getenv("LIVEKIT_TTS_SPEED", DEFAULT_SPEECH_RATE)
+    )
+    speech_rate = _clamp_speech_rate(raw_rate)
+
+    raw_tts_model = (
+        cfg.get("ttsModel")
+        or cfg.get("tts_model")
+        or cfg.get("voice")
+        or cfg.get("voiceName")
+        or metadata.get("ttsModel")
+        or metadata.get("voice")
+        or os.getenv("LIVEKIT_TTS_MODEL", DEFAULT_TTS_MODEL)
+    )
+    tts_model = (
+        raw_tts_model.strip()
+        if isinstance(raw_tts_model, str) and raw_tts_model.strip()
+        else DEFAULT_TTS_MODEL
+    )
+
+    extra_keyterms = (
+        cfg.get("keyterms")
+        or cfg.get("keytermHints")
+        or cfg.get("keyterm_hints")
+        or metadata.get("keyterms")
+        or metadata.get("keytermHints")
+    )
+    topics = session_config.focus_topics if session_config is not None else []
+    keyterms = _build_voice_keyterms(context, list(topics), extra_keyterms)
+
+    return {
+        "language": language,
+        "speech_rate": speech_rate,
+        "tts_model": tts_model,
+        "keyterms": keyterms,
+    }
+
+
+def _build_stt_instance(voice_config: Mapping[str, object]) -> object:
+    stt_model = os.getenv("LIVEKIT_STT_MODEL", "deepgram/nova-3")
+    language = str(voice_config.get("language") or DEFAULT_STT_LOCALE)
+    keyterms = voice_config.get("keyterms")
+    if isinstance(keyterms, list) and keyterms:
+        try:
+            return inference.STT(stt_model, language=language, keyterms=keyterms)
+        except TypeError:
+            logger.warning("Configured STT adapter does not accept keyterms; initializing with language=%s only", language)
+    return inference.STT(stt_model, language=language)
+
+
+def _build_tts_instance(voice_config: Mapping[str, object]) -> object:
+    tts_model = str(voice_config.get("tts_model") or DEFAULT_TTS_MODEL)
+    speech_rate = _clamp_speech_rate(voice_config.get("speech_rate"))
+    if speech_rate != DEFAULT_SPEECH_RATE:
+        try:
+            return inference.TTS(tts_model, speed=speech_rate)
+        except TypeError:
+            logger.warning("Configured TTS adapter does not accept speed=%s; initializing model=%s with default speed", speech_rate, tts_model)
+    return inference.TTS(tts_model)
+
 
 class MockInterviewAgent(Agent):
     def __init__(self, instructions: str, target_minutes: int = 15) -> None:
@@ -87,7 +320,16 @@ async def entrypoint(ctx: JobContext) -> None:
     student_id = _student_id(metadata)
 
     session_config = _session_config_from_metadata(metadata, context)
+    voice_config = _voice_config_from_metadata(metadata, context, session_config)
     instructions = _interview_instructions(context, session_config)
+    latency_tracker = StageLatencyTracker()
+    logger.info(
+        "Voice config initialized: language=%s tts_model=%s speech_rate=%s keyterm_count=%d",
+        voice_config["language"],
+        voice_config["tts_model"],
+        voice_config["speech_rate"],
+        len(voice_config["keyterms"]) if isinstance(voice_config["keyterms"], list) else 0,
+    )
 
     # Selectable hosted vs local Ollama mode with strict privacy policy
     provider_val = str(metadata.get("provider") or metadata.get("mode") or os.getenv("INTERVIEW_MODE", "hosted_api")).lower()
@@ -116,12 +358,9 @@ async def entrypoint(ctx: JobContext) -> None:
             fallback=OllamaLLM(),
         )
         session = AgentSession(
-            stt=inference.STT(
-                os.getenv("LIVEKIT_STT_MODEL", "deepgram/nova-3"),
-                language="en",
-            ),
+            stt=_build_stt_instance(voice_config),
             llm=inference.LLM(interview_model),
-            tts=inference.TTS(os.getenv("LIVEKIT_TTS_MODEL", "deepgram/aura-2-thalia-en")),
+            tts=_build_tts_instance(voice_config),
         )
     finalizer = InterviewFinalizer(
         context=context,
@@ -160,6 +399,15 @@ async def entrypoint(ctx: JobContext) -> None:
             return
         if event.item.role not in {"assistant", "user"}:
             return
+        if event.item.role == "user":
+            if "last_voiced" not in latency_tracker.marks:
+                latency_tracker.mark("last_voiced")
+            latency_tracker.mark("final_transcript")
+        elif event.item.role == "assistant":
+            latency_tracker.mark("first_token")
+            snapshot = latency_tracker.commit_turn()
+            logger.info("voice_latency_metrics %s", json.dumps(snapshot, ensure_ascii=True))
+            latency_tracker.start_turn()
         finalizer.record(event.item.role, event.item.text_content)
 
         # Broadcast live transcript entry
@@ -200,6 +448,31 @@ async def entrypoint(ctx: JobContext) -> None:
                     )
         elif event.item.role == "user":
             user_answered_since_last_question = True
+
+    with suppress(Exception):
+        @session.on("user_state_changed")
+        def on_user_state_changed(event: object) -> None:
+            old_state = str(getattr(event, "old_state", "")).lower()
+            new_state = str(getattr(event, "new_state", "")).lower()
+            if old_state == "speaking" and new_state != "speaking":
+                latency_tracker.mark("last_voiced")
+            elif new_state == "speaking" and "first_playback" in latency_tracker.marks:
+                latency_tracker.mark("interruption_started")
+
+    with suppress(Exception):
+        @session.on("agent_state_changed")
+        def on_agent_state_changed(event: object) -> None:
+            old_state = str(getattr(event, "old_state", "")).lower()
+            new_state = str(getattr(event, "new_state", "")).lower()
+            if new_state == "speaking":
+                latency_tracker.mark("first_playback")
+                snapshot = latency_tracker.commit_turn()
+                logger.info("voice_latency_playback %s", json.dumps(snapshot, ensure_ascii=True))
+            elif old_state == "speaking" and new_state != "speaking":
+                if "interruption_started" in latency_tracker.marks and "silence_confirmed" not in latency_tracker.marks:
+                    latency_tracker.mark("silence_confirmed")
+                    snapshot = latency_tracker.commit_turn()
+                    logger.info("voice_latency_interrupt %s", json.dumps(snapshot, ensure_ascii=True))
 
     # Issue 12 & Finding 3: Multi-state finalization ensuring retryability on transient failures
     finalization_lock = asyncio.Lock()

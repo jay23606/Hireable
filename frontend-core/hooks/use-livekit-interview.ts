@@ -33,12 +33,27 @@ import {
   getConversationalClosing,
   type VoicePlanItem,
 } from '@/lib/voice-speech-engine';
+import {
+  DEFAULT_SPEECH_RATE,
+  VoiceLatencyTracker,
+  buildVoiceKeyterms,
+  clampSpeechRate,
+  resolveVoiceLocale,
+  type VoiceLatencyMetrics,
+  type VoiceLatencySnapshot,
+  type VoiceLatencyStage,
+} from '@/lib/voice-telemetry';
 import { markRound1Completed } from '@/lib/round-status';
 
 interface UseLiveKitInterviewOptions {
   targetRole?: string;
   topics?: string[];
   userId?: string;
+  candidateName?: string;
+  locale?: string;
+  speechRate?: number;
+  voiceName?: string | null;
+  keyterms?: string[];
   onGreeting?: (payload: LiveKitGreetingPayload) => void;
   onQuestion?: (payload: LiveKitQuestionPayload) => void;
   onTranscript?: (payload: LiveKitTranscriptPayload) => void;
@@ -63,6 +78,18 @@ export interface UseLiveKitInterviewReturn {
   error: string | null;
   currentCandidateAnswer: string;
   hasMoreQuestions: boolean;
+  voiceLocale: string;
+  speechRate: number;
+  voiceName: string | null;
+  availableVoices: Array<{ name: string; lang: string }>;
+  keyterms: string[];
+  latencyMetrics: VoiceLatencyMetrics;
+  latencyHistory: VoiceLatencySnapshot[];
+  setVoiceLocale: (locale: string) => void;
+  setSpeechRate: (rate: number) => void;
+  setVoiceName: (voiceName: string | null) => void;
+  markLatencyStage: (stage: VoiceLatencyStage) => void;
+  interruptSpeech: () => void;
   connect: (sessionData: LiveKitSessionResponse) => Promise<void>;
   disconnect: () => Promise<void>;
   toggleMicrophone: () => Promise<void>;
@@ -106,9 +133,10 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   const audioContainerRef = useRef<HTMLDivElement | null>(null);
   const attachedAudioTracksRef = useRef(new Map<string, HTMLMediaElement>());
 
-  // Speech synthesizer and recognizer instances
+  // Speech synthesizer, recognizer, and monotonic latency telemetry instances
   const ttsRef = useRef<BrowserSpeechSynthesizer | null>(null);
   const sttRef = useRef<BrowserSpeechRecognizer | null>(null);
+  const latencyTrackerRef = useRef<VoiceLatencyTracker>(new VoiceLatencyTracker());
   const fallbackTimerRef = useRef<NodeJS.Timeout | null>(null);
   const hasRemoteInterviewerRef = useRef(false);
 
@@ -117,6 +145,19 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   const currentPlanIndexRef = useRef<number>(0);
   const currentInterviewIdRef = useRef<string>('');
   const hasCheckedMicPermissionRef = useRef(false);
+  const wasInterviewerSpeakingRef = useRef(false);
+
+  const initialLocale = resolveVoiceLocale(
+    options.locale,
+    typeof navigator !== 'undefined' ? navigator.language : undefined
+  );
+  const initialRate = clampSpeechRate(options.speechRate ?? DEFAULT_SPEECH_RATE);
+  const initialKeyterms = buildVoiceKeyterms({
+    targetRole: options.targetRole,
+    topics: options.topics,
+    candidateName: options.candidateName,
+    extraTerms: options.keyterms,
+  });
 
   const [status, setStatus] = useState<LiveKitSessionStatus>('idle');
   const [connectionQuality, setConnectionQuality] = useState<ConnectionQuality | null>(null);
@@ -134,6 +175,52 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   const [currentCandidateAnswer, setCurrentCandidateAnswerState] = useState<string>('');
   const [speechRecognitionError, setSpeechRecognitionError] = useState<string | null>(null);
   const [isSpeechRecognitionSupported, setIsSpeechRecognitionSupported] = useState<boolean>(true);
+  const [voiceLocale, setVoiceLocaleState] = useState<string>(initialLocale);
+  const [speechRate, setSpeechRateState] = useState<number>(initialRate);
+  const [voiceName, setVoiceNameState] = useState<string | null>(options.voiceName ?? null);
+  const [availableVoices, setAvailableVoices] = useState<Array<{ name: string; lang: string }>>([]);
+  const [keyterms, setKeyterms] = useState<string[]>(initialKeyterms);
+  const [latencyMetrics, setLatencyMetrics] = useState<VoiceLatencyMetrics>(() =>
+    latencyTrackerRef.current.getMetrics()
+  );
+  const [latencyHistory, setLatencyHistory] = useState<VoiceLatencySnapshot[]>([]);
+
+  const syncLatencyState = useCallback(() => {
+    setLatencyMetrics(latencyTrackerRef.current.getMetrics());
+    setLatencyHistory(latencyTrackerRef.current.getHistory());
+  }, []);
+
+  const markLatencyStage = useCallback(
+    (stage: VoiceLatencyStage) => {
+      latencyTrackerRef.current.mark(stage);
+      syncLatencyState();
+    },
+    [syncLatencyState]
+  );
+
+  const setVoiceLocale = useCallback((nextLocale: string) => {
+    const resolved = resolveVoiceLocale(
+      nextLocale,
+      typeof navigator !== 'undefined' ? navigator.language : undefined
+    );
+    setVoiceLocaleState(resolved);
+    ttsRef.current?.configure({ locale: resolved });
+    sttRef.current?.setLocale(resolved);
+    if (ttsRef.current) {
+      setAvailableVoices(ttsRef.current.getAvailableVoices(resolved));
+    }
+  }, []);
+
+  const setSpeechRate = useCallback((nextRate: number) => {
+    const clamped = clampSpeechRate(nextRate);
+    setSpeechRateState(clamped);
+    ttsRef.current?.configure({ rate: clamped });
+  }, []);
+
+  const setVoiceName = useCallback((nextVoiceName: string | null) => {
+    setVoiceNameState(nextVoiceName);
+    ttsRef.current?.configure({ voiceName: nextVoiceName });
+  }, []);
 
   const setCurrentCandidateAnswer = useCallback((valOrFn: string | ((prev: string) => string)) => {
     setCurrentCandidateAnswerState((prev) => {
@@ -148,17 +235,57 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     optionsRef.current = options;
   }, [options]);
 
+  // Keep domain keyterms updated as role/topics/name/hints change
+  useEffect(() => {
+    const nextTerms = buildVoiceKeyterms({
+      targetRole: options.targetRole,
+      topics: options.topics,
+      candidateName: options.candidateName,
+      extraTerms: options.keyterms,
+    });
+    setKeyterms(nextTerms);
+    sttRef.current?.setKeyterms(nextTerms);
+  }, [options.targetRole, options.topics, options.candidateName, options.keyterms]);
+
   // Initialize Speech Engines once on client
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      ttsRef.current = new BrowserSpeechSynthesizer();
-      sttRef.current = new BrowserSpeechRecognizer();
+      const tts = new BrowserSpeechSynthesizer({
+        locale: voiceLocale,
+        rate: speechRate,
+        voiceName,
+      });
+      const stt = new BrowserSpeechRecognizer({
+        locale: voiceLocale,
+        keyterms,
+      });
+      ttsRef.current = tts;
+      sttRef.current = stt;
+      setAvailableVoices(tts.getAvailableVoices(voiceLocale));
     }
     return () => {
       ttsRef.current?.stop();
       sttRef.current?.stop();
     };
+    // Initialize engines once; runtime updates go through setters/effects below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    ttsRef.current?.configure({ locale: voiceLocale, rate: speechRate, voiceName });
+    sttRef.current?.setLocale(voiceLocale);
+  }, [voiceLocale, speechRate, voiceName]);
+
+  const interruptSpeech = useCallback(() => {
+    markLatencyStage('interruption_started');
+    ttsRef.current?.stop();
+    attachedAudioTracksRef.current.forEach((element) => {
+      element.pause();
+    });
+    setIsInterviewerSpeaking(false);
+    setRemoteAudioLevel(0);
+    markLatencyStage('silence_confirmed');
+  }, [markLatencyStage]);
 
   const transcriptsRef = useRef<LiveKitTranscriptEntry[]>([]);
 
@@ -198,6 +325,9 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
 
     sttRef.current.start(
       (text: string, isFinal: boolean) => {
+        if (isFinal) {
+          markLatencyStage('final_transcript');
+        }
         setCurrentCandidateAnswerState(text);
         setSpeechRecognitionError(null);
         const studentEntry: LiveKitTranscriptEntry = {
@@ -212,9 +342,12 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
       },
       (error: string) => {
         setSpeechRecognitionError(error);
+      },
+      () => {
+        markLatencyStage('last_voiced');
       }
     );
-  }, [addTranscript]);
+  }, [addTranscript, markLatencyStage]);
 
   const stopListeningToCandidate = useCallback(() => {
     sttRef.current?.stop();
@@ -230,9 +363,16 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
 
       stopListeningToCandidate();
       setIsInterviewerSpeaking(true);
+      markLatencyStage('first_tts');
 
       ttsRef.current.speak(text, {
+        locale: voiceLocale,
+        rate: speechRate,
+        voiceName,
         onStart: () => {
+          markLatencyStage('first_playback');
+          latencyTrackerRef.current.commitTurn();
+          syncLatencyState();
           setIsInterviewerSpeaking(true);
         },
         onAudioLevel: (level: number) => {
@@ -252,7 +392,7 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
         },
       });
     },
-    [startListeningToCandidate, stopListeningToCandidate]
+    [markLatencyStage, speechRate, startListeningToCandidate, stopListeningToCandidate, syncLatencyState, voiceLocale, voiceName]
   );
 
   // Present and speak a specific question from plan
@@ -356,12 +496,26 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
         }
         case 'interview:transcript': {
           const p = parsed.payload as LiveKitTranscriptPayload;
+          if (p.speaker === 'student' && p.final) {
+            markLatencyStage('final_transcript');
+          } else if (p.speaker === 'interviewer') {
+            markLatencyStage('first_token');
+          }
           addTranscript({
             id: p.id || `t_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             speaker: p.speaker,
             text: p.text,
             final: p.final,
             timestamp: p.timestamp,
+            ...(p.rawSttText !== undefined ? { rawSttText: p.rawSttText } : {}),
+            ...(p.correctedText !== undefined ? { correctedText: p.correctedText } : {}),
+            ...(p.sttConfidence !== undefined ? { sttConfidence: p.sttConfidence } : {}),
+            ...(p.sttAlternatives !== undefined ? { sttAlternatives: p.sttAlternatives } : {}),
+            ...(p.sttProvider !== undefined ? { sttProvider: p.sttProvider } : {}),
+            ...(p.inaudible !== undefined ? { inaudible: p.inaudible } : {}),
+            ...(p.correction !== undefined ? { correction: p.correction } : {}),
+            ...(p.disputedFacts !== undefined ? { disputedFacts: p.disputedFacts } : {}),
+            ...(p.markingDeferred !== undefined ? { markingDeferred: p.markingDeferred } : {}),
           });
           optionsRef.current.onTranscript?.(p);
           break;
@@ -381,7 +535,7 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
         }
       }
     },
-    [addTranscript]
+    [addTranscript, markLatencyStage]
   );
 
   const attachRemoteAudio = useCallback((track: RemoteTrack) => {
@@ -425,8 +579,20 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   }, []);
 
   const handleActiveSpeakersChanged = useCallback((speakers: Participant[]) => {
-    setIsInterviewerSpeaking(speakers.some((s) => !s.isLocal));
-  }, []);
+    const remoteSpeaking = speakers.some((s) => !s.isLocal);
+    if (remoteSpeaking && !wasInterviewerSpeakingRef.current) {
+      markLatencyStage('first_playback');
+      latencyTrackerRef.current.commitTurn();
+      syncLatencyState();
+    } else if (!remoteSpeaking && wasInterviewerSpeakingRef.current) {
+      const marks = latencyTrackerRef.current.getMarks();
+      if (marks.interruptionStartedMs !== undefined && marks.silenceConfirmedMs === undefined) {
+        markLatencyStage('silence_confirmed');
+      }
+    }
+    wasInterviewerSpeakingRef.current = remoteSpeaking;
+    setIsInterviewerSpeaking(remoteSpeaking);
+  }, [markLatencyStage, syncLatencyState]);
 
   const handleDisconnected = useCallback(() => {
     setStatus('disconnected');
@@ -642,18 +808,24 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
       setCurrentCandidateAnswer('');
       sttRef.current?.resetTranscript('');
 
+      latencyTrackerRef.current.startTurn();
+      markLatencyStage('last_voiced');
+      markLatencyStage('final_transcript');
+
       const plan = questionPlanRef.current;
       const nextIndex = currentPlanIndexRef.current + 1;
 
       if (nextIndex < plan.length) {
         // Acknowledge and transition to next question with warm conversational voice
         const transitionPhrase = getConversationalTransition(nextIndex, plan.length);
+        markLatencyStage('first_token');
         speakInterviewerAudio(transitionPhrase, () => {
           presentQuestionIndex(nextIndex);
         });
       } else {
         // Viva completed! Speak final message and compile results immediately
         const closingPhrase = getConversationalClosing();
+        markLatencyStage('first_token');
         speakInterviewerAudio(closingPhrase, () => {
           const targetRole = optionsRef.current.targetRole || 'Software Engineer';
           const compiled = compileInterviewResults(targetRole, transcriptsRef.current);
@@ -663,7 +835,7 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
         });
       }
     },
-    [addTranscript, currentCandidateAnswer, presentQuestionIndex, speakInterviewerAudio, stopListeningToCandidate]
+    [addTranscript, currentCandidateAnswer, markLatencyStage, presentQuestionIndex, speakInterviewerAudio, stopListeningToCandidate]
   );
 
   const compileResultsNow = useCallback(() => {
@@ -732,6 +904,18 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     error,
     currentCandidateAnswer,
     hasMoreQuestions,
+    voiceLocale,
+    speechRate,
+    voiceName,
+    availableVoices,
+    keyterms,
+    latencyMetrics,
+    latencyHistory,
+    setVoiceLocale,
+    setSpeechRate,
+    setVoiceName,
+    markLatencyStage,
+    interruptSpeech,
     connect,
     disconnect,
     toggleMicrophone,
