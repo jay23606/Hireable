@@ -14,6 +14,7 @@ import {
 import styles from './ExplainItTwice.module.css';
 import SeatReplay from './SeatReplay';
 import LibraryTransfer from './LibraryTransfer';
+import NonSoftwareExplainTwice from './NonSoftwareExplainTwice';
 
 type Recipients = '' | 'neither' | 'A' | 'B' | 'both';
 type Confidence = '' | 'low' | 'medium' | 'high';
@@ -63,11 +64,14 @@ function previousQuestion(rememberInTab: boolean): string | undefined {
   }
 }
 
+export type ExplainTrack = 'software' | 'non-software';
+
 interface ExplainItTwiceProps {
   readonly randomizeOnMount?: boolean;
   readonly showBankControls?: boolean;
   readonly rememberInTab?: boolean;
   readonly topicHint?: string | null;
+  readonly initialTrack?: ExplainTrack;
 }
 
 export default function ExplainItTwice({
@@ -75,7 +79,9 @@ export default function ExplainItTwice({
   showBankControls = false,
   rememberInTab = false,
   topicHint = null,
+  initialTrack = 'software',
 }: ExplainItTwiceProps): React.JSX.Element {
+  const [track, setTrack] = useState<ExplainTrack>(initialTrack);
   const [question, setQuestion] = useState<ExplainQuestion | null>(randomizeOnMount ? null : DEFAULT_QUESTION);
   const [selectedCategory, setSelectedCategory] = useState<QuestionCategory | 'all'>('all');
   const [session, setSession] = useState(0);
@@ -105,6 +111,35 @@ export default function ExplainItTwice({
 
   function shuffle(category: QuestionCategory | 'all' = selectedCategory): void {
     startQuestion(pickRandomQuestion({ excludeId: question?.id, category }), category);
+  }
+
+  if (track === 'non-software') {
+    return (
+      <div>
+        {showBankControls && (
+          <div className={styles.lesson} style={{ marginBottom: '1rem', paddingBlock: '0.85rem' }} role="group" aria-label="Track selector">
+            <div className={styles.bankActions}>
+              <button
+                type="button"
+                className={styles.shuffleBtn}
+                onClick={() => setTrack('software')}
+              >
+                Software concurrency ({QUESTION_BANK.length})
+              </button>
+              <button
+                type="button"
+                className={styles.shuffleBtn}
+                aria-pressed="true"
+                onClick={() => setTrack('non-software')}
+              >
+                Accounts &amp; Ops · No SQL (2)
+              </button>
+            </div>
+          </div>
+        )}
+        <NonSoftwareExplainTwice />
+      </div>
+    );
   }
 
   if (!question) {
@@ -138,6 +173,7 @@ export default function ExplainItTwice({
       onShuffle={() => shuffle()}
       onWalkthrough={() => startQuestion(DEFAULT_QUESTION, 'all')}
       onReset={() => startQuestion(question, selectedCategory)}
+      onSwitchToNonSoftware={() => setTrack('non-software')}
       focusOnStart={session > 0}
     />
   );
@@ -150,6 +186,7 @@ interface LessonSessionProps {
   readonly onCategoryChange: (category: QuestionCategory | 'all') => void;
   readonly onShuffle: () => void;
   readonly onWalkthrough: () => void;
+  readonly onSwitchToNonSoftware: () => void;
   readonly focusOnStart: boolean;
   readonly onReset: () => void;
 }
@@ -161,6 +198,7 @@ function LessonSession({
   onCategoryChange,
   onShuffle,
   onWalkthrough,
+  onSwitchToNonSoftware,
   focusOnStart,
   onReset,
 }: LessonSessionProps): React.JSX.Element {
@@ -241,6 +279,9 @@ function LessonSession({
             </button>
             <button type="button" className={styles.shuffleBtn} onClick={onWalkthrough}>
               Last-seat walkthrough
+            </button>
+            <button type="button" className={styles.shuffleBtn} onClick={onSwitchToNonSoftware}>
+              Accounts &amp; Ops · No SQL
             </button>
           </div>
           <small className={styles.muted}>For the video example, choose Last-seat walkthrough. Switching questions clears your answers.</small>
