@@ -47,7 +47,18 @@ export interface EventTransition {
   readonly readValue: number | null;
   readonly outcome: 'read' | 'confirmed' | 'rejected';
   readonly warning: CapacityWarning | null;
-  readonly writeResult: { readonly returnedRows: 0 | 1; readonly committed: boolean } | null;
+  readonly writeResult: {
+    readonly returnedRows: 0 | 1;
+    readonly committed: boolean;
+    readonly commitFailed?: boolean;
+  } | null;
+}
+
+export interface ReplayOptions {
+  /** Simulates a rollback after a matching write on the first eligible write event. */
+  readonly failCommitOnFirstWrite?: boolean;
+  /** Simulates a rollback after a matching write for the specified actor. */
+  readonly failCommitOnActor?: ActorId;
 }
 
 export interface RepairChoice {

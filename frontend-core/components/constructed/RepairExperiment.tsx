@@ -23,7 +23,16 @@ function orderLabel(schedule: Schedule): string {
 }
 
 function explainOutcome(replay: LessonReplay): string {
-  if (!replay.warning) return `Capacity preserved: ${replay.state.confirmations.map(item => item.request.actorId).join(' and ')} confirmed; the other request was rejected.`;
+  const rolledBackWrite = replay.transitions.find(step => step.writeResult?.commitFailed);
+  if (!replay.warning) {
+    if (rolledBackWrite && replay.state.confirmations.length === 0) {
+      return 'Capacity preserved: the first write rolled back on commit failure, so no confirmation was sent.';
+    }
+    return `Capacity preserved: ${replay.state.confirmations.map(item => item.request.actorId).join(' and ')} confirmed; the other request was rejected.`;
+  }
+  if (rolledBackWrite && rolledBackWrite.outcome === 'confirmed') {
+    return `${rolledBackWrite.event.request.actorId} received confirmation even though its commit failed and rolled back.`;
+  }
   const falsePromise = replay.transitions.find(step => step.outcome === 'confirmed' && step.writeResult?.returnedRows === 0);
   if (falsePromise) return `${falsePromise.event.request.actorId} received confirmation even though its update returned 0 rows. No reservation change committed for that request.`;
   return `${replay.state.confirmations.map(item => item.request.actorId).join(' and ')} each read a positive count and confirmed using saved values. ${replay.state.confirmations.length} confirmations plus ${replay.state.remaining} remaining exceeds capacity.`;
@@ -35,7 +44,10 @@ function describeStep(step: EventTransition, policy: ReservationPolicy): string 
   const conditional = policy === 'conditional-ignore-result' || policy === 'conditional-confirm-success';
   const action = conditional ? `${actor} checks current inventory ${step.before.remaining} atomically.`
     : `${actor} attempts a write using saved ${step.readValue}.`;
-  return `${action} Inventory: ${step.before.remaining} → ${step.after.remaining}. Returned rows: ${step.writeResult?.returnedRows}. Reservation change committed: ${step.writeResult?.committed ? 'yes' : 'no'}. ${step.outcome === 'confirmed' ? 'Confirmation sent.' : 'Request rejected; no confirmation.'}`;
+  const commitStatus = step.writeResult?.commitFailed
+    ? 'no (commit failed / rolled back)'
+    : step.writeResult?.committed ? 'yes' : 'no';
+  return `${action} Inventory: ${step.before.remaining} → ${step.after.remaining}. Returned rows: ${step.writeResult?.returnedRows}. Reservation change committed: ${commitStatus}. ${step.outcome === 'confirmed' ? 'Confirmation sent.' : 'Request rejected; no confirmation.'}`;
 }
 
 export default function RepairExperiment({
@@ -49,17 +61,19 @@ export default function RepairExperiment({
   const [tested, setTested] = useState<RepairChoice | null>(null);
   const [showSix, setShowSix] = useState<boolean>(false);
   const [traceOpen, setTraceOpen] = useState<boolean>(false);
+  const [simulateCommitFailure, setSimulateCommitFailure] = useState<boolean>(false);
   const [error, setError] = useState<boolean>(false);
   const traceRef = useRef<HTMLElement>(null);
   const comparisonRef = useRef<HTMLElement>(null);
   const attempt = createAttemptForQuestion(question);
   const schedules = generateSchedules(attempt.scenario);
   const schedule = schedules[scheduleIndex];
+  const replayOptions = simulateCommitFailure ? { failCommitOnFirstWrite: true } : undefined;
   const original = replaySchedule(attempt.scenario, schedule);
-  const patched = tested ? replaySchedule(attempt.scenario, schedule, schedule.length, tested.policy) : null;
+  const patched = tested ? replaySchedule(attempt.scenario, schedule, schedule.length, tested.policy, replayOptions) : null;
   const allOrders = tested && showSix ? schedules.map(order => ({
     original: replaySchedule(attempt.scenario, order),
-    patched: replaySchedule(attempt.scenario, order, order.length, tested.policy),
+    patched: replaySchedule(attempt.scenario, order, order.length, tested.policy, replayOptions),
   })) : [];
 
   function testChoice(event: FormEvent<HTMLFormElement>): void {
@@ -117,6 +131,26 @@ export default function RepairExperiment({
             </section>)}
         </div>
         <p>{tested.explanation}</p>
+        <section className={styles.card} aria-label="Scope caveats and valid alternatives">
+          <h4>Model scope, production caveats &amp; valid alternatives</h4>
+          <p className={styles.muted}><strong>Scope:</strong> {question.caveats.modelScope}</p>
+          <p className={styles.muted}><strong>Production caveat:</strong> {question.caveats.productionCaveat}</p>
+          {question.caveats.isolationNote && (
+            <p className={styles.muted}><strong>Isolation note:</strong> {question.caveats.isolationNote}</p>
+          )}
+          <p className={styles.muted}><strong>Valid alternatives:</strong></p>
+          <ul className={styles.muted}>
+            {question.caveats.validAlternatives.map(alt => <li key={alt}>{alt}</li>)}
+          </ul>
+        </section>
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={simulateCommitFailure}
+            onChange={(event) => setSimulateCommitFailure(event.target.checked)}
+          />
+          <span>Simulate failed commit (rollback) on first matching write</span>
+        </label>
         {!patched.warning && <p>This order passed. One passing order does not establish that the fix protects every modelled order. Try all six orders.</p>}
         <div className={styles.controls}>
           <button type="button" onClick={() => setShowSix(true)}>Try all six orders</button>

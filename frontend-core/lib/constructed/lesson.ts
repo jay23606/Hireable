@@ -19,7 +19,7 @@ export const repairChoices: readonly RepairChoice[] = [
 ];
 
 export const lessonNotes = {
-  scope: 'Simplified single-row model with two distinct users. Each write event includes the update and commit; successful changes commit. Commit failures, rollback and multiple rows are outside this simulation.',
+  scope: 'Simplified single-row model with two distinct users. By default each write combines the update and commit; enabling failed-commit simulation models a rollback separately from zero returned rows. Multi-row invariants, external side effects, lock leases, and quota windows require additional production mechanisms (such as transactional outbox/idempotency keys, TTL/owner/fencing tokens, or window resets).',
   sql: 'UPDATE slots SET remaining = remaining - 1 WHERE id = $1 AND remaining > 0 RETURNING id',
   retries: 'Two users claiming the last item are different requests. A retry repeats the same request identity. A real retry-safe service also needs a durable request identity and a consistent reservation transaction; this model does not implement retry safety.',
   enumeration: 'Four of six legal event orders oversell in the flawed model. These are enumerated orders, never a real-world probability: real scheduling does not select these orders uniformly.',

@@ -39,6 +39,13 @@ export interface TransferScenario {
   readonly unavailableText: string;
 }
 
+export interface ExplainQuestionCaveats {
+  readonly modelScope: string;
+  readonly productionCaveat: string;
+  readonly validAlternatives: readonly string[];
+  readonly isolationNote?: string;
+}
+
 export interface ExplainQuestion {
   readonly id: string;
   readonly number: number;
@@ -57,6 +64,7 @@ export interface ExplainQuestion {
   readonly sqlSnippet: string;
   readonly repairSummary: string;
   readonly repairChoices: readonly [RepairChoice, RepairChoice, RepairChoice];
+  readonly caveats: ExplainQuestionCaveats;
   readonly transfer: TransferScenario;
   readonly tags: readonly ('simultaneous-requests' | 'transactions' | 'capacity')[];
 }
@@ -323,7 +331,7 @@ const SEEDS: readonly ScenarioSeed[] = [
     fixPartial: 'Use WHERE stock > 0 in SQL but still charge cards unconditionally',
     fixPartialWhy: 'The stock column never goes negative, yet both shoppers get charged and told their order shipped.',
     fixAtomic: 'Charge and confirm only after conditional UPDATE returns a row and commits',
-    fixAtomicWhy: 'Only the single winning stock decrement proceeds to charge and order confirmation.',
+    fixAtomicWhy: 'Within this single-row database model, only the winning committed stock update proceeds to the charge step. Pair the DB update with a transactional outbox and payment idempotency key so card charges stay safe across retries and crashes.',
     transferTitle: 'The last espresso machine on sale',
     transferActors: ['Meera', 'Rohan'],
     transferIntro: 'Meera and Rohan both check out the final discounted espresso machine.',
@@ -383,7 +391,7 @@ const SEEDS: readonly ScenarioSeed[] = [
     fixPartial: 'Guard UPDATE with available > 0 while ignoring the row count returned',
     fixPartialWhy: 'The DB stays non-negative, yet both customer builds receive confirmed dispatch promises.',
     fixAtomic: 'Promise dispatch only when atomic conditional UPDATE commits 1 row',
-    fixAtomicWhy: 'An atomic guard paired with verifying returned rows stops phantom allocations.',
+    fixAtomicWhy: 'The quote is right that CHECK (available >= 0) keeps stock non-negative, yet it does not stop phantom dispatch promises when callers ignore a failed write or 0 returned rows. Within this single-row model, checking the returned committed row aligns promises with stock.',
     transferTitle: 'The last lab oscilloscope for loan',
     transferActors: ['Pooja', 'Harsh'],
     transferIntro: 'Two hardware teams request the final oscilloscope from the equipment room.',
@@ -1352,8 +1360,8 @@ const SEEDS: readonly ScenarioSeed[] = [
     fixNaiveWhy: 'React state in Tab A is invisible to Tab B and does not guard the database.',
     fixPartial: 'Use WHERE remaining > 0 in SQL but still mint voice-room tokens on 0 rows',
     fixPartialWhy: 'Both tabs join paid voice rooms despite only one credit existing.',
-    fixAtomic: 'Mint interview room token only when conditional UPDATE returns 1 committed row',
-    fixAtomicWhy: 'Tying room token creation to a committed atomic decrement enforces the 3-credit limit.',
+    fixAtomic: 'Reserve credit via conditional UPDATE (commit) on start; finalize on session completion or release on failed start',
+    fixAtomicWhy: 'Within this single-row model, checking and reserving 1 row prevents double-spending across tabs. Under Hireable’s 02A reserve-commit-release policy, a credit is reserved at start, committed when the interview runs/completes, and released if token minting or room setup fails — never permanently burned solely on start.',
     transferTitle: 'The last free resume-review pass',
     transferActors: ['Tab 1', 'Tab 2'],
     transferIntro: 'A student opens two browser tabs and triggers their last complimentary resume audit.',
@@ -1610,6 +1618,124 @@ const SEEDS: readonly ScenarioSeed[] = [
   },
 ];
 
+const EXTERNAL_SIDE_EFFECT_IDS = new Set([
+  'airline-window-seat',
+  'flash-sale-phone',
+  'limited-sneaker-pair',
+  'gift-card-credit',
+  'cashback-budget-slot',
+  'referral-bonus-payout',
+  'atm-fee-waiver',
+  'margin-collateral-block',
+  'instant-refund-voucher',
+  'corporate-expense-cap',
+  'sms-otp-quota',
+  'webhook-delivery-claim',
+  'email-digest-lock',
+  'push-campaign-slot',
+  'password-reset-quota',
+  'mentor-office-hour',
+  'gpu-lab-workstation',
+  'library-study-pod',
+]);
+
+const LOCK_LEASE_IDS = new Set([
+  'cart-hold-token',
+  'primary-lease-flag',
+  'distributed-cron-lock',
+  'cache-stampede-slot',
+  'warm-worker-claim',
+  'shard-rebalance-lock',
+  'leader-epoch-token',
+  'dlq-job-retry',
+  'sandbox-container-slot',
+]);
+
+const QUOTA_WINDOW_IDS = new Set([
+  'sms-otp-quota',
+  'api-burst-token',
+  'password-reset-quota',
+]);
+
+const ISOLATION_DISTINCTION_IDS = new Set([
+  'last-seat',
+  'sleeper-berth',
+  'event-merch-hoodie',
+  'trial-extension-credit',
+  'unique-promo-slot-row',
+  'leader-epoch-token',
+  'invite-workspace-seat',
+]);
+
+function buildCaveats(seed: ScenarioSeed): ExplainQuestionCaveats {
+  const caveats: string[] = [];
+  if (EXTERNAL_SIDE_EFFECT_IDS.has(seed.id)) {
+    caveats.push(
+      'A single-row SQL UPDATE cannot make external side effects (payments, payouts, emails, SMS, webhooks, or provider APIs) atomic with the database commit. Pair the state transition with a transactional outbox and idempotency keys.',
+    );
+  }
+  if (LOCK_LEASE_IDS.has(seed.id)) {
+    caveats.push(
+      'A single-row counter claim is not a complete distributed lock or lease. Production locks/leases require TTL expiration, owner identity checks on renew/release, fencing tokens to reject stale workers, and safe reclaim after crashes.',
+    );
+  }
+  if (QUOTA_WINDOW_IDS.has(seed.id)) {
+    caveats.push(
+      'Production rate limits and quotas also require window reset/refill semantics (fixed/sliding window or token bucket) and clock-skew handling, not just a monotonic remaining-1 counter.',
+    );
+  }
+  if (seed.id === 'free-ai-interview-credit') {
+    caveats.push(
+      'Hireable 02A credit lifecycle: reserve on start, commit when the session runs/completes, and release on failed start or room-token error so users are never charged for failed launches.',
+    );
+  }
+  if (seed.id === 'warehouse-gpu-unit') {
+    caveats.push(
+      'CHECK (available >= 0) genuinely prevents negative inventory; the failure occurs only when callers send dispatch promises after a failed constraint check or zero returned rows.',
+    );
+  }
+  if (caveats.length === 0) {
+    caveats.push(
+      'This single-row UPDATE pattern guarantees mutual exclusion on one counter row only; multi-row rules or external notifications require explicit coordination such as an outbox and idempotency keys.',
+    );
+  }
+
+  let modelScope =
+    'Single-row remaining-1 model with two distinct requests; does not model retry idempotency, multi-row invariants, or real execution probabilities.';
+  if (seed.id === 'corporate-expense-cap') {
+    modelScope =
+      'Models a single remaining-1 cap counter, not duplicate receipt detection. Real expense systems also need unique receipt/invoice identity keys to avoid double-reimbursing the same receipt while allowing valid equal-amount claims.';
+  } else if (seed.id === 'mentor-office-hour') {
+    modelScope =
+      'Models a single remaining-1 slot counter, not arbitrary time-range overlap. Real scheduling uses exclusion constraints over time intervals (e.g., tstzrange) or unique slot rows.';
+  } else if (seed.id === 'free-ai-interview-credit') {
+    modelScope =
+      'Single-row reservation step within Hireable’s 02A reserve-commit-release policy (reserve on start, commit on completion, release on startup failure).';
+  }
+
+  const validAlternatives = [
+    'SELECT ... FOR UPDATE inside a transaction (lock the row before checking and updating)',
+    'SERIALIZABLE isolation with retry on serialization conflicts (SQLSTATE 40001)',
+    'UNIQUE constraint on a reservation/claim table row and handling duplicate-key errors',
+  ];
+  if (seed.id === 'warehouse-gpu-unit') {
+    validAlternatives.push('CHECK (available >= 0) paired with checking the error/row count before confirming dispatch');
+  }
+
+  const includeIsolation =
+    ISOLATION_DISTINCTION_IDS.has(seed.id) || seed.tags.includes('transactions');
+  const isolationNote = includeIsolation
+    ? 'A plain BEGIN...COMMIT transaction at READ COMMITTED still allows stale reads between separate SELECT and UPDATE statements. Transactions protect read-modify-write only with an atomic conditional UPDATE, SELECT ... FOR UPDATE, or SERIALIZABLE with retries.'
+    : undefined;
+
+  return {
+    modelScope,
+    productionCaveat: caveats.join(' '),
+    validAlternatives,
+    ...(isolationNote ? { isolationNote } : {}),
+  };
+}
+
 function buildQuestion(seed: ScenarioSeed, index: number): ExplainQuestion {
   return {
     id: seed.id,
@@ -1627,7 +1753,7 @@ function buildQuestion(seed: ScenarioSeed, index: number): ExplainQuestion {
     readLine: `reads ${seed.column} (1)`,
     writeLine: `writes saved − 1`,
     sqlSnippet: `UPDATE ${seed.table} SET ${seed.column} = ${seed.column} - 1 WHERE id = $1 AND ${seed.column} > 0 RETURNING id`,
-    repairSummary: `Check that current ${seed.singular} availability is positive and subtract one atomically inside the database. Return the updated row. Send confirmation only after receiving that row and a successful commit; zero rows means no reservation.`,
+    repairSummary: `Within this single-row model, check that current ${seed.singular} availability is positive and subtract one atomically inside the database. Return the updated row. Send confirmation only after receiving that row and a successful commit; zero rows means no reservation (and a failed commit rolls the row back).`,
     repairChoices: [
       {
         policy: 'refresh-display',
@@ -1645,6 +1771,7 @@ function buildQuestion(seed: ScenarioSeed, index: number): ExplainQuestion {
         explanation: seed.fixAtomicWhy,
       },
     ],
+    caveats: buildCaveats(seed),
     transfer: {
       id: `${seed.id}-transfer`,
       resourceType: seed.id === 'last-seat' ? 'library-copy' : 'limited-unit',

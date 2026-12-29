@@ -1,6 +1,6 @@
 import type {
   CapacityWarning, EventTransition, LessonEvent, LessonReplay, LessonState,
-  ReservationPolicy, Scenario, Schedule,
+  ReplayOptions, ReservationPolicy, Scenario, Schedule,
 } from './types';
 
 function validateScenario(scenario: Scenario): void {
@@ -60,18 +60,20 @@ function capacityWarning(scenario: Scenario, state: LessonState): CapacityWarnin
 
 function transition(
   scenario: Scenario, before: LessonState, event: LessonEvent, eventIndex: number,
-  policy: ReservationPolicy,
+  policy: ReservationPolicy, failCommit: boolean,
 ): EventTransition {
   const actor = event.request.actorId;
   const readValue = event.operation === 'read' ? before.remaining : before.cachedReads[actor];
   if (readValue === null) throw new Error('A write requires a preceding read.');
   const conditional = policy === 'conditional-ignore-result' || policy === 'conditional-confirm-success';
   const changed = event.operation === 'write' && (conditional ? before.remaining > 0 : readValue > 0);
-  // The write event models an atomic update and its successful commit together.
-  const writeResult: EventTransition['writeResult'] = event.operation === 'read' ? null : {
-    returnedRows: changed ? 1 : 0,
-    committed: changed,
-  };
+  const rolledBack = changed && failCommit;
+  const writeResult: EventTransition['writeResult'] = event.operation === 'read'
+    ? null
+    : rolledBack
+      ? { returnedRows: 1, committed: false, commitFailed: true }
+      : { returnedRows: changed ? 1 : 0, committed: changed };
+  const applied = changed && !rolledBack;
   const confirmed = policy === 'conditional-confirm-success'
     ? writeResult?.returnedRows === 1 && writeResult.committed
     : readValue > 0;
@@ -80,7 +82,7 @@ function transition(
     ...before, cachedReads: { ...before.cachedReads, [actor]: readValue },
   } : {
     ...before,
-    remaining: changed ? (conditional ? before.remaining : readValue) - 1 : before.remaining,
+    remaining: applied ? (conditional ? before.remaining : readValue) - 1 : before.remaining,
     confirmations: confirmed
       ? [...before.confirmations, { request: event.request, eventIndex }] : before.confirmations,
   };
@@ -91,6 +93,7 @@ function transition(
 export function replaySchedule(
   scenario: Scenario, schedule: Schedule, cursor: number = schedule.length,
   policy: ReservationPolicy = 'stale-write',
+  options?: ReplayOptions,
 ): LessonReplay {
   validateScenario(scenario);
   validateSchedule(scenario, schedule);
@@ -103,8 +106,19 @@ export function replaySchedule(
     transitions: [],
     warning: null,
   };
+  let failedFirstWrite = false;
   return schedule.slice(0, cursor).reduce<LessonReplay>((replay, event, eventIndex) => {
-    const step = transition(scenario, replay.state, event, eventIndex, policy);
+    const conditional = policy === 'conditional-ignore-result' || policy === 'conditional-confirm-success';
+    const readValue = event.operation === 'read' ? replay.state.remaining : replay.state.cachedReads[event.request.actorId];
+    const wouldChange = event.operation === 'write' && readValue !== null && (conditional ? replay.state.remaining > 0 : readValue > 0);
+    const failThisCommit = event.operation === 'write' && wouldChange && (
+      options?.failCommitOnActor === event.request.actorId
+      || (Boolean(options?.failCommitOnFirstWrite) && !failedFirstWrite)
+    );
+    if (failThisCommit && options?.failCommitOnFirstWrite) {
+      failedFirstWrite = true;
+    }
+    const step = transition(scenario, replay.state, event, eventIndex, policy, failThisCommit);
     return {
       cursor: eventIndex + 1,
       state: step.after,
