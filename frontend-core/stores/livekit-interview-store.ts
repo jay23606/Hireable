@@ -13,6 +13,7 @@ export type LiveKitInterviewStatus =
   | 'requesting'
   | 'connecting'
   | 'active'
+  | 'paused'
   | 'completed'
   | 'abandoned'
   | 'error';
@@ -28,6 +29,7 @@ export interface LiveKitInterviewRecord {
   status: LiveKitInterviewStatus;
   currentQuestion: LiveKitQuestionPayload | null;
   transcripts: LiveKitTranscriptEntry[];
+  draftAnswer?: string;
   results: LiveKitResultsPayload | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -56,6 +58,8 @@ interface LiveKitInterviewState {
   setCreating: (creating: boolean) => void;
   setCreateError: (error: string | null) => void;
   updateCurrentQuestion: (question: LiveKitQuestionPayload | null) => void;
+  updateDraftAnswer: (draftAnswer: string) => void;
+  updateSessionConnection: (serverUrl: string, token: string, roomName?: string) => void;
   addTranscript: (entry: LiveKitTranscriptEntry) => void;
   setResults: (results: LiveKitResultsPayload) => void;
   setStatus: (status: LiveKitInterviewStatus) => void;
@@ -94,10 +98,14 @@ export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get)
 
   hydrate: () => {
     const stored = loadStored();
-    if (stored && stored.status === 'active') {
-      // If the page reloads during an active interview, mark as error so the user can restart
+    if (stored && (stored.status === 'active' || stored.status === 'connecting' || stored.status === 'paused')) {
+      // Preserve in-progress session state for reconnect/resume while keeping access tokens out of localStorage
       set({
-        currentInterview: { ...stored, status: 'error' },
+        currentInterview: {
+          ...stored,
+          status: stored.status === 'active' ? 'paused' : stored.status,
+          token: '',
+        },
         isHydrated: true,
       });
     } else {
@@ -132,6 +140,7 @@ export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get)
       status: 'connecting',
       currentQuestion: null,
       transcripts: [],
+      draftAnswer: '',
       results: null,
       startedAt: new Date().toISOString(),
       completedAt: null,
@@ -147,6 +156,27 @@ export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get)
     const updated = { ...current, currentQuestion: question, status: 'active' as const };
     persistState(updated);
     set({ currentInterview: updated });
+  },
+
+  updateDraftAnswer: (draftAnswer: string) => {
+    const current = get().currentInterview;
+    if (!current || current.draftAnswer === draftAnswer) return;
+    const updated = { ...current, draftAnswer };
+    persistState(updated);
+    set({ currentInterview: updated });
+  },
+
+  updateSessionConnection: (serverUrl: string, token: string, roomName?: string) => {
+    const current = get().currentInterview;
+    if (!current) return;
+    const updated: LiveKitInterviewRecord = {
+      ...current,
+      serverUrl,
+      token,
+      roomName: roomName || current.roomName,
+    };
+    persistState(updated);
+    set({ currentInterview: updated, createError: null });
   },
 
   addTranscript: (entry: LiveKitTranscriptEntry) => {

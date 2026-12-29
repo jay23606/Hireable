@@ -15,6 +15,9 @@ import {
   Radio,
   ArrowRight,
   Sparkles,
+  Pause,
+  Play,
+  Hand,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -282,8 +285,13 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
   }, [livekit.status, startRecording, stopAndUpload]);
 
   useEffect(() => {
-    setCaptureEnabled(livekit.isMicrophoneEnabled);
-  }, [livekit.isMicrophoneEnabled, setCaptureEnabled]);
+    setCaptureEnabled(livekit.isMicrophoneEnabled && !livekit.isPaused);
+  }, [livekit.isMicrophoneEnabled, livekit.isPaused, setCaptureEnabled]);
+
+  useEffect(() => {
+    if (!isLiveKitId || livekit.status === 'idle') return;
+    useLiveKitInterviewStore.getState().updateDraftAnswer(livekit.currentCandidateAnswer);
+  }, [isLiveKitId, livekit.currentCandidateAnswer, livekit.status]);
 
   useEffect(() => {
     if (!isLiveKitId) router.replace('/dashboard/interview');
@@ -303,35 +311,110 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
     }, 20_000);
   }, [finalizeRecording, isFinishing, livekit]);
 
-  // Connect to LiveKit room using the session data stored by the configure page
+  // Connect to LiveKit room using stored session data, or mint a fresh token via /api/interview/resume after reload
   useEffect(() => {
     if (!isLiveKitId || connectionAttempted || isTextMode) return;
     if (!user) return;
 
-    const stored = liveKitStore.currentInterview;
-    if (!stored || !stored.serverUrl || !stored.token) {
-      setConnectionAttempted(true);
-      liveKitStore.setCreateError('Session data not found. Please configure your interview again.');
-      return;
-    }
-
     setConnectionAttempted(true);
+    const storeApi = useLiveKitInterviewStore.getState();
+    if (!storeApi.isHydrated) {
+      storeApi.hydrate();
+    }
+    const stored = useLiveKitInterviewStore.getState().currentInterview;
 
     (async () => {
       try {
-        await livekit.connect({
-          serverUrl: stored.serverUrl,
-          roomName: stored.roomName,
-          token: stored.token,
-          interviewId: stored.interviewId,
+        if (stored && stored.interviewId === id && stored.serverUrl && stored.token) {
+          await livekit.connect(
+            {
+              serverUrl: stored.serverUrl,
+              roomName: stored.roomName,
+              token: stored.token,
+              interviewId: stored.interviewId,
+            },
+            {
+              currentQuestion: stored.currentQuestion,
+              transcripts: stored.transcripts,
+              draftAnswer: stored.draftAnswer,
+            }
+          );
+          return;
+        }
+
+        const resumeResponse = await fetch('/api/interview/resume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ interviewId: id }),
         });
+        const resumePayload: unknown = await resumeResponse.json().catch(() => null);
+        if (!resumeResponse.ok || typeof resumePayload !== 'object' || resumePayload === null) {
+          const message =
+            readCompletionError(resumePayload) ??
+            'Session data not found. Please configure your interview again.';
+          throw new Error(message);
+        }
+
+        const data = resumePayload as {
+          interviewId: string;
+          roomName: string;
+          serverUrl: string;
+          token: string;
+          targetRole?: string;
+          durationMinutes?: number;
+          config?: { topics?: string[]; mode?: 'voice' | 'text'; provider?: 'cloud_api' | 'ollama_local' };
+          transcript?: Array<{ speaker?: string; text?: string; turn_id?: number }>;
+        };
+
+        if (!stored || stored.interviewId !== id) {
+          liveKitStore.startInterview(
+            data.interviewId,
+            data.roomName,
+            data.targetRole || effectiveTargetRole,
+            data.serverUrl,
+            data.token,
+            data.durationMinutes || 15,
+            Array.isArray(data.config?.topics) ? data.config?.topics ?? [] : [],
+            data.config?.mode,
+            data.config?.provider
+          );
+        } else {
+          liveKitStore.updateSessionConnection(data.serverUrl, data.token, data.roomName);
+        }
+
+        const preservedTranscripts =
+          stored && stored.interviewId === id && stored.transcripts.length > 0
+            ? stored.transcripts
+            : Array.isArray(data.transcript)
+            ? data.transcript.map((turn, idx) => ({
+                id: `resumed_${turn.turn_id ?? idx + 1}`,
+                speaker: turn.speaker === 'student' ? ('student' as const) : ('interviewer' as const),
+                text: String(turn.text || ''),
+                final: true,
+                timestamp: Date.now() + idx,
+              }))
+            : [];
+
+        await livekit.connect(
+          {
+            serverUrl: data.serverUrl,
+            roomName: data.roomName,
+            token: data.token,
+            interviewId: data.interviewId,
+          },
+          {
+            currentQuestion: stored && stored.interviewId === id ? stored.currentQuestion : null,
+            transcripts: preservedTranscripts,
+            draftAnswer: stored && stored.interviewId === id ? stored.draftAnswer : '',
+          }
+        );
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to connect to interview';
         liveKitStore.setCreateError(message);
         toast.error(message);
       }
     })();
-  }, [isLiveKitId, connectionAttempted, isTextMode, user, livekit, liveKitStore]);
+  }, [isLiveKitId, connectionAttempted, isTextMode, user, livekit, liveKitStore, id, effectiveTargetRole]);
 
   const currentInterview = liveKitStore.currentInterview;
   const status = livekit.status;
@@ -341,12 +424,13 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
   const startListening = livekit.startListeningToCandidate;
   const isInterviewerSpeaking = livekit.isInterviewerSpeaking;
   const isMicrophoneEnabled = livekit.isMicrophoneEnabled;
+  const isPaused = livekit.isPaused;
   const hasCurrentQuestion = Boolean(currentQuestion);
 
   useEffect(() => {
     if (
       isLiveKitId &&
-      !isInterviewerSpeaking &&
+      !isPaused &&
       hasCurrentQuestion &&
       isMicrophoneEnabled
     ) {
@@ -354,7 +438,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
     }
   }, [
     isLiveKitId,
-    isInterviewerSpeaking,
+    isPaused,
     hasCurrentQuestion,
     isMicrophoneEnabled,
     startListening,
@@ -486,6 +570,16 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
             <div className="flex gap-2">
               <Button
                 variant="outline"
+                onClick={() => {
+                  liveKitStore.setCreateError(null);
+                  setConnectionAttempted(false);
+                }}
+                className="border-amber-800/60 bg-amber-950/30 text-xs text-amber-200 hover:bg-amber-900/40"
+              >
+                Reconnect &amp; resume
+              </Button>
+              <Button
+                variant="outline"
                 onClick={() => router.push('/dashboard/interview')}
                 className="border-stone-800 bg-stone-900 text-xs text-stone-200 hover:bg-stone-800"
               >
@@ -524,6 +618,7 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
             <CountdownTimer
               startedAt={currentInterview.startedAt}
               durationMinutes={currentInterview.durationMinutes || 15}
+              isPaused={livekit.isPaused}
               onExpire={() => void handleFinishInterview()}
             />
           )}
@@ -550,20 +645,60 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
             </div>
             <div>
               <p className="text-sm font-medium text-stone-100">
-                {livekit.isInterviewerSpeaking ? 'Interviewer is speaking' : 'Listening to your response'}
+                {livekit.isPaused
+                  ? 'Interview paused'
+                  : livekit.isInterviewerSpeaking
+                  ? 'Interviewer is speaking'
+                  : 'Listening to your response'}
               </p>
               <p className="text-xs text-stone-400">
-                {currentQuestion
+                {livekit.isPaused
+                  ? 'Audio capture and timer are paused. Resume whenever you are ready.'
+                  : currentQuestion
                   ? `Question ${currentQuestion.questionNumber} of ${currentQuestion.totalQuestions}`
                   : 'Waiting for the interviewer...'}
               </p>
             </div>
           </div>
-          {currentQuestion && (
-            <Badge variant="outline" className="border-stone-700 bg-stone-800 font-mono text-[11px] text-stone-300">
-              Q{currentQuestion.questionNumber}
-            </Badge>
-          )}
+          <div className="flex items-center gap-2">
+            {livekit.isInterviewerSpeaking && !livekit.isPaused && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => livekit.interruptSpeech('manual_turn_handoff')}
+                className="h-8 border-amber-800/70 bg-amber-950/40 text-xs text-amber-200 hover:bg-amber-900/50"
+              >
+                <Hand className="mr-1.5 h-3.5 w-3.5" /> Interrupt &amp; Speak
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void livekit.togglePause()}
+              className={`h-8 text-xs ${
+                livekit.isPaused
+                  ? 'border-emerald-700 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50'
+                  : 'border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800'
+              }`}
+            >
+              {livekit.isPaused ? (
+                <>
+                  <Play className="mr-1.5 h-3.5 w-3.5" /> Resume
+                </>
+              ) : (
+                <>
+                  <Pause className="mr-1.5 h-3.5 w-3.5" /> Pause
+                </>
+              )}
+            </Button>
+            {currentQuestion && (
+              <Badge variant="outline" className="border-stone-700 bg-stone-800 font-mono text-[11px] text-stone-300">
+                Q{currentQuestion.questionNumber}
+              </Badge>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -671,6 +806,30 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
                   >
                     Retry Voice STT
                   </Button>
+                </div>
+              )}
+
+              {/* Disambiguate close numbers (e.g. fifteen vs fifty) returned across STT alternatives */}
+              {livekit.pendingDisputedFacts.length > 0 && (
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-800/50 bg-amber-950/30 p-2.5 text-xs text-amber-200"
+                >
+                  <span>Did you mean one of these numbers?</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(livekit.pendingDisputedFacts[0].alternatives ?? []).map((option) => (
+                      <Button
+                        key={option}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => livekit.resolveDisputedNumber(option)}
+                        className="h-6 border-amber-700 bg-amber-900/40 px-2 text-[11px] text-amber-100 hover:bg-amber-800/60"
+                      >
+                        {option}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -798,6 +957,17 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
 
           <div className="flex items-center gap-2">
             <AudioWaveform level={livekit.remoteAudioLevel} label="Interviewer audio level" />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void livekit.togglePause()}
+              aria-label={livekit.isPaused ? 'Resume interview' : 'Pause interview'}
+              className="border-stone-700 bg-stone-900 text-xs text-stone-200 hover:bg-stone-800"
+            >
+              {livekit.isPaused ? <Play className="mr-1.5 h-3.5 w-3.5" /> : <Pause className="mr-1.5 h-3.5 w-3.5" />}
+              {livekit.isPaused ? 'Resume' : 'Pause'}
+            </Button>
             <Button
               variant="ghost"
               size="sm"

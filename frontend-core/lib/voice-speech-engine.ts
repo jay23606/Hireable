@@ -1,7 +1,13 @@
 'use client';
 
 import { questionBank } from '@/lib/fixtures/interview-questions';
-import type { LiveKitQuestionPayload, LiveKitResultsPayload, LiveKitTranscriptEntry } from '@/types';
+import type {
+  DisputedFact,
+  LiveKitQuestionPayload,
+  LiveKitResultsPayload,
+  LiveKitTranscriptEntry,
+  TranscriptAlternative,
+} from '@/types';
 import {
   DEFAULT_SPEECH_RATE,
   DEFAULT_VOICE_LOCALE,
@@ -783,16 +789,192 @@ interface SpeechRecognitionInstance {
   abort: () => void;
 }
 
+export const DEFAULT_MAX_ALTERNATIVES = 3;
+
+export interface SpeechTranscriptMeta {
+  alternatives: TranscriptAlternative[];
+  confidence?: number;
+  disputedFacts: DisputedFact[];
+  markingDeferred: boolean;
+}
+
 export interface VoiceRecognizerConfig {
   locale?: string;
   keyterms?: string[];
+  maxAlternatives?: number;
+}
+
+const NUMBER_WORD_MAP: Readonly<Record<string, string>> = {
+  zero: '0',
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+  eleven: '11',
+  twelve: '12',
+  thirteen: '13',
+  fourteen: '14',
+  fifteen: '15',
+  sixteen: '16',
+  seventeen: '17',
+  eighteen: '18',
+  nineteen: '19',
+  twenty: '20',
+  thirty: '30',
+  forty: '40',
+  fifty: '50',
+  sixty: '60',
+  seventy: '70',
+  eighty: '80',
+  ninety: '90',
+  hundred: '100',
+  thousand: '1000',
+  lakh: '100000',
+  lakhs: '100000',
+  million: '1000000',
+  crore: '10000000',
+  crores: '10000000',
+  billion: '1000000000',
+};
+
+const NUMBER_TOKEN_RE =
+  /\b(?:\d[\d,]*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|lakhs?|millions?|crores?|billion)(?:\s*(?:%|percent|k|m|lakh|lakhs|crore|crores|million|billion|thousand|hundred))?\b/gi;
+
+const BARGE_IN_CUE_RE =
+  /\b(?:hold on|wait|stop|excuse me|one moment|one second|hang on|let me answer|got it|interrupt)\b/i;
+
+function normalizeNumericSignature(text: string): string[] {
+  const matches = text.toLowerCase().match(NUMBER_TOKEN_RE) ?? [];
+  return matches.map((raw) => {
+    const cleaned = raw.trim().replace(/,/g, '').replace(/\s+/g, ' ');
+    const pctMatch = /^(.+?)\s*(%|percent)$/.exec(cleaned);
+    if (pctMatch) {
+      const base = pctMatch[1].trim();
+      const normalizedBase = base in NUMBER_WORD_MAP ? NUMBER_WORD_MAP[base] : base;
+      return `${normalizedBase}%`;
+    }
+    if (cleaned in NUMBER_WORD_MAP) return NUMBER_WORD_MAP[cleaned];
+    return cleaned;
+  });
+}
+
+export function extractTranscriptAlternatives(resultItem: {
+  length?: number;
+  [index: number]: SpeechRecognitionResultItem | undefined;
+}): TranscriptAlternative[] {
+  const length = typeof resultItem.length === 'number' && resultItem.length > 0 ? resultItem.length : 1;
+  const seen = new Set<string>();
+  const alternatives: TranscriptAlternative[] = [];
+
+  for (let i = 0; i < length; i += 1) {
+    const candidate = resultItem[i];
+    if (!candidate || typeof candidate.transcript !== 'string') continue;
+    const text = candidate.transcript.trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const rawConfidence = candidate.confidence;
+    const hasValidConfidence =
+      typeof rawConfidence === 'number' &&
+      Number.isFinite(rawConfidence) &&
+      rawConfidence >= 0 &&
+      rawConfidence <= 1;
+
+    alternatives.push(
+      hasValidConfidence && typeof rawConfidence === 'number'
+        ? { text, confidence: Number(rawConfidence.toFixed(4)) }
+        : { text }
+    );
+  }
+
+  return alternatives;
+}
+
+export function detectAmbiguousNumberFacts(
+  alternatives: ReadonlyArray<TranscriptAlternative>
+): DisputedFact[] {
+  if (alternatives.length < 2) return [];
+  const primary = alternatives[0];
+  const primarySignature = normalizeNumericSignature(primary.text).join('|');
+  const conflictingTexts: string[] = [];
+  const seenAlt = new Set<string>([primary.text.toLowerCase()]);
+
+  for (const alt of alternatives.slice(1)) {
+    const altSignature = normalizeNumericSignature(alt.text).join('|');
+    const altHasNumber = altSignature.length > 0;
+    const primaryHasNumber = primarySignature.length > 0;
+    if ((primaryHasNumber || altHasNumber) && altSignature !== primarySignature) {
+      const lower = alt.text.toLowerCase();
+      if (!seenAlt.has(lower)) {
+        seenAlt.add(lower);
+        conflictingTexts.push(alt.text);
+      }
+    }
+  }
+
+  if (conflictingTexts.length === 0) return [];
+  const allOptions = [primary.text, ...conflictingTexts];
+  return [
+    {
+      claim: primary.text,
+      kind: 'number',
+      rawHeard: primary.text,
+      alternatives: allOptions,
+      reason: `Ambiguous numeric recognition across alternatives: ${allOptions.join(' vs ')}`,
+      resolution: 'deferred',
+    },
+  ];
+}
+
+function tokenizeForEchoCheck(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((token) => token.length >= 2);
+}
+
+export function isLikelyInterviewerEcho(
+  candidateText: string,
+  interviewerText: string
+): boolean {
+  const cleanedCandidate = candidateText.trim().toLowerCase();
+  const cleanedInterviewer = interviewerText.trim().toLowerCase();
+  if (!cleanedCandidate) return true;
+  if (!cleanedInterviewer) return false;
+  if (cleanedInterviewer.includes(cleanedCandidate)) return true;
+
+  const candidateTokens = tokenizeForEchoCheck(cleanedCandidate);
+  if (candidateTokens.length === 0) return true;
+  const interviewerTokens = new Set(tokenizeForEchoCheck(cleanedInterviewer));
+  const overlapCount = candidateTokens.filter((token) => interviewerTokens.has(token)).length;
+  return overlapCount / candidateTokens.length >= 0.75;
+}
+
+export function isBargeInUtterance(
+  candidateText: string,
+  interviewerText: string
+): boolean {
+  const cleaned = candidateText.trim();
+  if (!cleaned) return false;
+  if (isLikelyInterviewerEcho(cleaned, interviewerText)) return false;
+  if (BARGE_IN_CUE_RE.test(cleaned)) return true;
+  return tokenizeForEchoCheck(cleaned).length >= 2;
 }
 
 export class BrowserSpeechRecognizer {
   private recognition: SpeechRecognitionInstance | null = null;
   private isListening = false;
   private isRecognitionActive = false;
-  private onTranscriptCallback: ((text: string, isFinal: boolean) => void) | null = null;
+  private onTranscriptCallback: ((text: string, isFinal: boolean, meta?: SpeechTranscriptMeta) => void) | null = null;
   private onErrorCallback: ((error: string) => void) | null = null;
   private onSpeechActivityCallback: (() => void) | null = null;
   private restartTimeout: number | null = null;
@@ -801,11 +983,16 @@ export class BrowserSpeechRecognizer {
   private consecutiveErrors = 0;
   private locale: string;
   private keyterms: string[];
+  private maxAlternatives: number;
 
   constructor(config?: VoiceRecognizerConfig) {
     const browserLocale = typeof navigator !== 'undefined' ? navigator.language : undefined;
     this.locale = resolveVoiceLocale(config?.locale, browserLocale);
     this.keyterms = config?.keyterms ? [...config.keyterms] : [];
+    const requestedMaxAlt = config?.maxAlternatives ?? DEFAULT_MAX_ALTERNATIVES;
+    this.maxAlternatives = Number.isFinite(requestedMaxAlt)
+      ? Math.max(2, Math.min(5, Math.floor(requestedMaxAlt)))
+      : DEFAULT_MAX_ALTERNATIVES;
     this.initRecognition();
   }
 
@@ -842,18 +1029,28 @@ export class BrowserSpeechRecognizer {
       // True continuous mode ensures the browser does not shut down speech recognition between sentences
       this.recognition.continuous = true;
       this.recognition.interimResults = true;
-      this.recognition.maxAlternatives = 3;
+      this.recognition.maxAlternatives = this.maxAlternatives;
       this.recognition.lang = this.locale;
 
       this.recognition.onresult = (event: SpeechRecognitionResultEvent) => {
         this.consecutiveErrors = 0;
         let interimText = '';
         let newFinalText = '';
+        let latestAlternatives: TranscriptAlternative[] = [];
+        let latestDisputedFacts: DisputedFact[] = [];
 
         const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0;
         for (let i = startIdx; i < event.results.length; ++i) {
           const item = event.results[i];
-          const text = item[0]?.transcript || '';
+          const alternatives = extractTranscriptAlternatives(item);
+          const text = alternatives[0]?.text || '';
+          const disputed = detectAmbiguousNumberFacts(alternatives);
+          if (alternatives.length > 0) {
+            latestAlternatives = alternatives;
+          }
+          if (disputed.length > 0) {
+            latestDisputedFacts = [...latestDisputedFacts, ...disputed];
+          }
           if (item.isFinal) {
             newFinalText += (newFinalText ? ' ' : '') + text.trim();
           } else {
@@ -873,7 +1070,15 @@ export class BrowserSpeechRecognizer {
         this.currentFullTranscript = completeText;
 
         if (this.onTranscriptCallback && completeText) {
-          this.onTranscriptCallback(completeText, Boolean(newFinalText && !interimText));
+          const meta: SpeechTranscriptMeta = {
+            alternatives: latestAlternatives,
+            ...(latestAlternatives[0]?.confidence !== undefined
+              ? { confidence: latestAlternatives[0].confidence }
+              : {}),
+            disputedFacts: latestDisputedFacts,
+            markingDeferred: latestDisputedFacts.length > 0,
+          };
+          this.onTranscriptCallback(completeText, Boolean(newFinalText && !interimText), meta);
         }
       };
 
@@ -981,7 +1186,7 @@ export class BrowserSpeechRecognizer {
   }
 
   public start(
-    onTranscript: (text: string, isFinal: boolean) => void,
+    onTranscript: (text: string, isFinal: boolean, meta?: SpeechTranscriptMeta) => void,
     onError?: (error: string) => void,
     onSpeechActivity?: () => void
   ): boolean {

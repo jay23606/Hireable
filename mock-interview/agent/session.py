@@ -157,6 +157,43 @@ class InterviewSession:
             self.state = SessionState.IN_PROGRESS
         self._record_turn(speaker="student", text=cleaned)
 
+    def restore_state(
+        self,
+        *,
+        question_number: int,
+        transcript: list[TranscriptTurn],
+        elapsed_seconds: float | None = None,
+    ) -> None:
+        """Restore an in-progress session snapshot without restarting at question 1."""
+        if self.state in {SessionState.COMPLETED, SessionState.FAILED, SessionState.SCORING}:
+            raise ValueError(f"cannot restore session in state '{self.state.value}'")
+        if question_number < 0 or question_number > len(self.questions):
+            raise ValueError(
+                f"question_number must be between 0 and {len(self.questions)}"
+            )
+        if question_number > 0 and not transcript:
+            raise ValueError("transcript cannot be empty when resuming past question 0")
+
+        self.state = SessionState.IN_PROGRESS
+        self.question_number = question_number
+        self.transcript = [
+            TranscriptTurn.model_validate(
+                turn.model_dump(mode="python") if isinstance(turn, TranscriptTurn) else turn
+            )
+            for turn in transcript
+        ]
+        self._current_question_follow_ups = 0
+        self._asked_follow_up_topics.clear()
+
+        last_ai_index = max(
+            (idx for idx, turn in enumerate(self.transcript) if turn.speaker == "ai"),
+            default=-1,
+        )
+        self._current_question_start_index = last_ai_index + 1
+
+        if elapsed_seconds is not None and elapsed_seconds >= 0:
+            self._start_time = time.monotonic() - float(elapsed_seconds)
+
 
     def finish(self) -> InterviewResult:
         if self.state not in {SessionState.IN_PROGRESS, SessionState.SCORING}:

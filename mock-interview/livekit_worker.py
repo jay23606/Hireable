@@ -75,6 +75,11 @@ DEFAULT_TTS_MODEL = "deepgram/aura-2-thalia-en"
 DEFAULT_SPEECH_RATE = 1.0
 MIN_SPEECH_RATE = 0.6
 MAX_SPEECH_RATE = 1.6
+DEFAULT_MIN_INTERRUPTION_DURATION = 0.5
+DEFAULT_MIN_INTERRUPTION_WORDS = 1
+DEFAULT_MIN_ENDPOINTING_DELAY = 0.6
+DEFAULT_MAX_ENDPOINTING_DELAY = 3.0
+SUPPORTED_TURN_DETECTION_MODES = frozenset({"vad", "stt", "realtime_llm", "manual"})
 MAX_VOICE_KEYTERMS = 50
 DEFAULT_CURRENCY_KEYTERMS = (
     "INR",
@@ -278,6 +283,215 @@ def _voice_config_from_metadata(
     }
 
 
+def _clamp_float(raw_value: object, *, default: float, min_value: float, max_value: float) -> float:
+    if isinstance(raw_value, bool):
+        return default
+    if isinstance(raw_value, (int, float)):
+        parsed = float(raw_value)
+    elif isinstance(raw_value, str):
+        try:
+            parsed = float(raw_value.strip())
+        except ValueError:
+            return default
+    else:
+        return default
+    return round(min(max_value, max(min_value, parsed)), 2)
+
+
+def _coerce_bool(raw_value: object, default: bool) -> bool:
+    if isinstance(raw_value, bool):
+        return raw_value
+    if isinstance(raw_value, str):
+        lowered = raw_value.strip().lower()
+        if lowered in {"true", "1", "yes", "on"}:
+            return True
+        if lowered in {"false", "0", "no", "off"}:
+            return False
+    return default
+
+
+def _voice_pipeline_options_from_metadata(metadata: Mapping[str, object]) -> dict[str, object]:
+    """Resolve explicit VAD, endpointing, interruption, echo, and noise-suppression settings."""
+    raw_config = metadata.get("config")
+    cfg = raw_config if isinstance(raw_config, Mapping) else {}
+
+    def pick(*keys: str, env: str | None = None, default: object = None) -> object:
+        for key in keys:
+            if key in cfg and cfg[key] is not None:
+                return cfg[key]
+            if key in metadata and metadata[key] is not None:
+                return metadata[key]
+        if env and os.getenv(env) is not None:
+            return os.getenv(env)
+        return default
+
+    raw_turn_mode = str(
+        pick("turnDetection", "turn_detection", env="LIVEKIT_TURN_DETECTION", default="vad")
+    ).strip().lower()
+    turn_detection = raw_turn_mode if raw_turn_mode in SUPPORTED_TURN_DETECTION_MODES else "vad"
+
+    min_endpointing = _clamp_float(
+        pick("minEndpointingDelay", "min_endpointing_delay", env="LIVEKIT_MIN_ENDPOINTING_DELAY"),
+        default=DEFAULT_MIN_ENDPOINTING_DELAY,
+        min_value=0.2,
+        max_value=2.0,
+    )
+    max_endpointing = _clamp_float(
+        pick("maxEndpointingDelay", "max_endpointing_delay", env="LIVEKIT_MAX_ENDPOINTING_DELAY"),
+        default=DEFAULT_MAX_ENDPOINTING_DELAY,
+        min_value=min_endpointing,
+        max_value=8.0,
+    )
+    raw_min_words = pick("minInterruptionWords", "min_interruption_words", env="LIVEKIT_MIN_INTERRUPTION_WORDS")
+    if isinstance(raw_min_words, int) and not isinstance(raw_min_words, bool):
+        min_interruption_words = max(0, min(5, raw_min_words))
+    elif isinstance(raw_min_words, str) and raw_min_words.strip().isdigit():
+        min_interruption_words = max(0, min(5, int(raw_min_words.strip())))
+    else:
+        min_interruption_words = DEFAULT_MIN_INTERRUPTION_WORDS
+
+    return {
+        "allow_interruptions": _coerce_bool(
+            pick("allowInterruptions", "allow_interruptions", env="LIVEKIT_ALLOW_INTERRUPTIONS"),
+            True,
+        ),
+        "min_interruption_duration": _clamp_float(
+            pick("minInterruptionDuration", "min_interruption_duration", env="LIVEKIT_MIN_INTERRUPTION_DURATION"),
+            default=DEFAULT_MIN_INTERRUPTION_DURATION,
+            min_value=0.2,
+            max_value=2.0,
+        ),
+        "min_interruption_words": min_interruption_words,
+        "min_endpointing_delay": min_endpointing,
+        "max_endpointing_delay": max_endpointing,
+        "turn_detection": turn_detection,
+        "echo_cancellation": _coerce_bool(
+            pick("echoCancellation", "echo_cancellation", env="LIVEKIT_ECHO_CANCELLATION"),
+            True,
+        ),
+        "noise_suppression": _coerce_bool(
+            pick("noiseSuppression", "noise_suppression", env="LIVEKIT_NOISE_SUPPRESSION"),
+            True,
+        ),
+        "auto_gain_control": _coerce_bool(
+            pick("autoGainControl", "auto_gain_control", env="LIVEKIT_AUTO_GAIN_CONTROL"),
+            True,
+        ),
+    }
+
+
+def _build_vad_instance() -> object | None:
+    try:
+        from livekit.plugins import silero  # type: ignore[import-not-found]
+        return silero.VAD.load()
+    except (ImportError, AttributeError, RuntimeError, OSError):
+        logger.warning("Silero VAD plugin unavailable; falling back to pipeline turn detection only")
+        return None
+
+
+def _build_noise_cancellation_plugin(enabled: bool) -> object | None:
+    if not enabled:
+        return None
+    try:
+        from livekit.plugins import noise_cancellation  # type: ignore[import-not-found]
+        return noise_cancellation.BVC()
+    except (ImportError, AttributeError, RuntimeError, OSError):
+        logger.warning("LiveKit noise_cancellation plugin unavailable; relying on client WebRTC suppression")
+        return None
+
+
+def _build_agent_session_kwargs(
+    pipeline_options: Mapping[str, object],
+    *,
+    vad: object | None = None,
+) -> dict[str, object]:
+    kwargs: dict[str, object] = {
+        "allow_interruptions": bool(pipeline_options.get("allow_interruptions", True)),
+        "min_interruption_duration": float(
+            pipeline_options.get("min_interruption_duration", DEFAULT_MIN_INTERRUPTION_DURATION)
+        ),
+        "min_interruption_words": int(
+            pipeline_options.get("min_interruption_words", DEFAULT_MIN_INTERRUPTION_WORDS)
+        ),
+        "min_endpointing_delay": float(
+            pipeline_options.get("min_endpointing_delay", DEFAULT_MIN_ENDPOINTING_DELAY)
+        ),
+        "max_endpointing_delay": float(
+            pipeline_options.get("max_endpointing_delay", DEFAULT_MAX_ENDPOINTING_DELAY)
+        ),
+        "turn_detection": str(pipeline_options.get("turn_detection", "vad")),
+    }
+    if vad is not None:
+        kwargs["vad"] = vad
+    return kwargs
+
+
+def _build_agent_session(
+    *,
+    llm: object,
+    pipeline_options: Mapping[str, object],
+    stt: object | None = None,
+    tts: object | None = None,
+    vad: object | None = None,
+) -> object:
+    base_kwargs: dict[str, object] = {"llm": llm}
+    if stt is not None:
+        base_kwargs["stt"] = stt
+    if tts is not None:
+        base_kwargs["tts"] = tts
+
+    tuned_kwargs = _build_agent_session_kwargs(pipeline_options, vad=vad)
+    try:
+        return AgentSession(**base_kwargs, **tuned_kwargs)
+    except TypeError:
+        logger.warning(
+            "AgentSession rejected extended VAD/interruption options; retrying with minimal turn settings"
+        )
+        minimal_kwargs: dict[str, object] = {
+            "allow_interruptions": tuned_kwargs["allow_interruptions"],
+            "min_endpointing_delay": tuned_kwargs["min_endpointing_delay"],
+            "max_endpointing_delay": tuned_kwargs["max_endpointing_delay"],
+        }
+        try:
+            return AgentSession(**base_kwargs, **minimal_kwargs)
+        except TypeError:
+            logger.warning("AgentSession rejected turn settings; initializing with media adapters only")
+            return AgentSession(**base_kwargs)
+
+
+def _build_room_options(pipeline_options: Mapping[str, object]) -> object | None:
+    try:
+        from livekit.agents.voice import room_io  # type: ignore[import-not-found]
+    except (ImportError, AttributeError):
+        logger.warning("LiveKit room_io module unavailable; audio input options cannot be attached server-side")
+        return None
+
+    audio_kwargs: dict[str, object] = {
+        "auto_gain_control": bool(pipeline_options.get("auto_gain_control", True)),
+        "echo_cancellation": bool(pipeline_options.get("echo_cancellation", True)),
+        "noise_suppression": bool(pipeline_options.get("noise_suppression", True)),
+    }
+    noise_plugin = _build_noise_cancellation_plugin(bool(pipeline_options.get("noise_suppression", True)))
+    if noise_plugin is not None:
+        audio_kwargs["noise_cancellation"] = noise_plugin
+
+    try:
+        audio_input = room_io.AudioInputOptions(**audio_kwargs)
+    except TypeError:
+        fallback_kwargs = {
+            k: v for k, v in audio_kwargs.items() if k in {"noise_cancellation", "auto_gain_control"}
+        }
+        try:
+            audio_input = room_io.AudioInputOptions(**fallback_kwargs)
+        except TypeError:
+            return None
+
+    try:
+        return room_io.RoomOptions(audio_input=audio_input)
+    except TypeError:
+        return None
+
+
 def _build_stt_instance(voice_config: Mapping[str, object]) -> object:
     stt_model = os.getenv("LIVEKIT_STT_MODEL", "deepgram/nova-3")
     language = str(voice_config.get("language") or DEFAULT_STT_LOCALE)
@@ -325,14 +539,16 @@ async def entrypoint(ctx: JobContext) -> None:
 
     session_config = _session_config_from_metadata(metadata, context)
     voice_config = _voice_config_from_metadata(metadata, context, session_config)
+    pipeline_options = _voice_pipeline_options_from_metadata(metadata)
     instructions = _interview_instructions(context, session_config)
     latency_tracker = StageLatencyTracker()
     logger.info(
-        "Voice config initialized: language=%s tts_model=%s speech_rate=%s keyterm_count=%d",
+        "Voice config initialized: language=%s tts_model=%s speech_rate=%s keyterm_count=%d pipeline=%s",
         voice_config["language"],
         voice_config["tts_model"],
         voice_config["speech_rate"],
         len(voice_config["keyterms"]) if isinstance(voice_config["keyterms"], list) else 0,
+        json.dumps(pipeline_options, ensure_ascii=True),
     )
 
     # Selectable hosted vs local Ollama mode with strict privacy policy
@@ -342,6 +558,7 @@ async def entrypoint(ctx: JobContext) -> None:
         provider_val = str(cfg.get("provider") or cfg.get("mode") or provider_val).lower()
 
     is_local = provider_val in ("ollama_local", "ollama", "local")
+    vad_instance = _build_vad_instance()
 
     if is_local:
         interview_model = os.getenv("LIVEKIT_INTERVIEW_MODEL", "ollama/llama-3.1")
@@ -352,8 +569,10 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         logger.info("Strict local mode configured: Deepgram dependencies disabled.")
         # When local mode is selected, disable Deepgram dependencies
-        session = AgentSession(
+        session = _build_agent_session(
             llm=inference.LLM(interview_model),
+            pipeline_options=pipeline_options,
+            vad=vad_instance,
         )
     else:
         interview_model = os.getenv("LIVEKIT_INTERVIEW_MODEL", "groq/llama-3.1-8b-instant")
@@ -361,10 +580,12 @@ async def entrypoint(ctx: JobContext) -> None:
             primary=GroqLLM(),
             fallback=OllamaLLM(),
         )
-        session = AgentSession(
+        session = _build_agent_session(
             stt=_build_stt_instance(voice_config),
             llm=inference.LLM(interview_model),
             tts=_build_tts_instance(voice_config),
+            pipeline_options=pipeline_options,
+            vad=vad_instance,
         )
     finalizer = InterviewFinalizer(
         context=context,
@@ -557,10 +778,35 @@ async def entrypoint(ctx: JobContext) -> None:
 
     duration_task = asyncio.create_task(enforce_max_duration())
 
+    paused = False
+
+    def set_audio_input_enabled(enabled: bool) -> None:
+        audio_input = getattr(session, "input", None)
+        setter = getattr(audio_input, "set_audio_enabled", None)
+        if callable(setter):
+            with suppress(Exception):
+                setter(enabled)
+
     @ctx.room.on("data_received")
     def on_data_received(packet: rtc.DataPacket) -> None:
-        if _is_finish_packet(packet.data):
+        nonlocal paused
+        control_event = _parse_control_event(packet.data)
+        if control_event == "interview:finish":
             asyncio.create_task(finish_and_close())
+        elif control_event == "interview:interrupt":
+            latency_tracker.mark("interruption_started")
+            with suppress(Exception):
+                session.interrupt()
+        elif control_event == "interview:pause":
+            paused = True
+            with suppress(Exception):
+                session.interrupt()
+            set_audio_input_enabled(False)
+            logger.info("Interview session paused by candidate")
+        elif control_event == "interview:resume" and paused:
+            paused = False
+            set_audio_input_enabled(True)
+            logger.info("Interview session resumed by candidate")
 
     async def finalize_on_shutdown() -> None:
         if duration_task is not asyncio.current_task():
@@ -570,10 +816,18 @@ async def entrypoint(ctx: JobContext) -> None:
         await finalize_interview(publish=False)
 
     ctx.add_shutdown_callback(finalize_on_shutdown)
-    await session.start(
-        room=ctx.room,
-        agent=MockInterviewAgent(instructions, target_minutes=session_config.target_duration_minutes),
-    )
+    room_options = _build_room_options(pipeline_options)
+    start_kwargs: dict[str, object] = {
+        "room": ctx.room,
+        "agent": MockInterviewAgent(instructions, target_minutes=session_config.target_duration_minutes),
+    }
+    if room_options is not None:
+        start_kwargs["room_options"] = room_options
+    try:
+        await session.start(**start_kwargs)
+    except TypeError:
+        start_kwargs.pop("room_options", None)
+        await session.start(**start_kwargs)
 
 
 def _duration_from_metadata(metadata: Mapping[str, object]) -> int:
@@ -670,12 +924,21 @@ def _student_id(metadata: Mapping[str, object]) -> str | None:
     return str(val).strip() if val else None
 
 
-def _is_finish_packet(data: bytes) -> bool:
+def _parse_control_event(data: bytes) -> str | None:
     try:
         value = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    return isinstance(value, Mapping) and value.get("event") == "interview:finish"
+        return None
+    if not isinstance(value, Mapping):
+        return None
+    event = value.get("event")
+    if event in {"interview:finish", "interview:interrupt", "interview:pause", "interview:resume"}:
+        return str(event)
+    return None
+
+
+def _is_finish_packet(data: bytes) -> bool:
+    return _parse_control_event(data) == "interview:finish"
 
 
 def _interview_instructions(context: InterviewContext, config: SessionConfig) -> str:

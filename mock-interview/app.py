@@ -37,7 +37,7 @@ from scoring.result_store import (
     record_round1_completed,
     save_coding_interview_session,
 )
-from scoring.schemas import SessionConfig
+from scoring.schemas import SessionConfig, TranscriptTurn
 
 
 class CodingSubmissionPayload(BaseModel):
@@ -72,6 +72,8 @@ def create_app(
     text_to_speech = tts or DeepgramTTS()
     persistence = result_store or SupabaseResultStore()
     session_persistence = session_result_store or SupabaseInterviewSessionStore()
+    active_sessions: dict[str, tuple[InterviewSession, str | None]] = {}
+    completed_session_ids: set[str] = set()
 
     @app.get("/health")
     async def health() -> dict[str, object]:
@@ -263,6 +265,9 @@ def create_app(
                         "result": result.model_dump(mode="json"),
                     }
                 )
+                if interview_id:
+                    active_sessions.pop(interview_id, None)
+                    completed_session_ids.add(interview_id)
                 finalized.set()
 
         async def enforce_duration_limit(active_session: InterviewSession) -> None:
@@ -312,10 +317,108 @@ def create_app(
                             update={"max_duration_minutes": cfg.target_duration_minutes}
                         )
                     session = InterviewSession(adapt_resume(resume_raw), scoring_llm, config=cfg)
+                    if interview_id:
+                        active_sessions[interview_id] = (session, student_id)
                     duration_task = asyncio.create_task(enforce_duration_limit(session))
                     greeting = session.greeting()
                     await _send_voice_event(websocket, "greeting", greeting, text_to_speech)
                     await _send_next_question(websocket, session, text_to_speech)
+
+                elif event == "resume":
+                    if session is not None:
+                        raise ValueError("session is already attached on this socket")
+                    raw_interview_id = message.get("interview_id")
+                    resume_interview_id = (
+                        raw_interview_id.strip()
+                        if isinstance(raw_interview_id, str) and raw_interview_id.strip()
+                        else None
+                    )
+                    if not resume_interview_id:
+                        raise ValueError("interview_id is required to resume a session")
+                    if resume_interview_id in completed_session_ids:
+                        raise ValueError("interview session is already completed and cannot be resumed")
+
+                    if require_auth:
+                        student_id = authenticate_student(
+                            message.get("auth_token"), message.get("student_id")
+                        )
+
+                    checkpoint = active_sessions.get(resume_interview_id)
+                    if checkpoint is not None:
+                        saved_session, owner_id = checkpoint
+                        if require_auth and owner_id and owner_id != student_id:
+                            raise AuthenticationError("cannot resume another student's interview session")
+                        session = saved_session
+                        interview_id = resume_interview_id
+                        if owner_id is not None:
+                            student_id = owner_id
+                    else:
+                        raw_question_number = message.get("question_number")
+                        raw_transcript = message.get("transcript")
+                        if not isinstance(raw_question_number, int) or isinstance(raw_question_number, bool):
+                            raise ValueError("session checkpoint not found; question_number is required to resume")
+                        if not isinstance(raw_transcript, list):
+                            raise ValueError("session checkpoint not found; transcript list is required to resume")
+                        resume_raw = message.get("resume")
+                        if isinstance(resume_raw, str) and len(resume_raw) > MAX_TEXT_PAYLOAD_LENGTH:
+                            raise ValueError("resume payload exceeds maximum allowed length")
+                        cfg_raw = message.get("session_config")
+                        cfg = SessionConfig.model_validate(cfg_raw) if isinstance(cfg_raw, dict) else None
+                        if cfg is not None:
+                            if cfg.target_duration_minutes not in {15, 20}:
+                                raise ValueError("interview duration must be 15 or 20 minutes")
+                            cfg = cfg.model_copy(
+                                update={"max_duration_minutes": cfg.target_duration_minutes}
+                            )
+                        validated_turns = [
+                            TranscriptTurn.model_validate(item) for item in raw_transcript
+                        ]
+                        raw_elapsed = message.get("elapsed_seconds")
+                        elapsed = (
+                            float(raw_elapsed)
+                            if isinstance(raw_elapsed, (int, float)) and not isinstance(raw_elapsed, bool)
+                            else None
+                        )
+                        restored = InterviewSession(adapt_resume(resume_raw), scoring_llm, config=cfg)
+                        restored.restore_state(
+                            question_number=raw_question_number,
+                            transcript=validated_turns,
+                            elapsed_seconds=elapsed,
+                        )
+                        session = restored
+                        interview_id = resume_interview_id
+                        active_sessions[interview_id] = (session, student_id)
+
+                    duration_task = asyncio.create_task(enforce_duration_limit(session))
+                    current_q_text = (
+                        session.questions[session.question_number - 1]
+                        if 1 <= session.question_number <= len(session.questions)
+                        else None
+                    )
+                    last_speaker = session.transcript[-1].speaker if session.transcript else None
+                    is_ready_to_finish = not session.has_more_questions and last_speaker == "student"
+                    await websocket.send_json(
+                        {
+                            "event": "resumed",
+                            "interview_id": interview_id,
+                            "question_number": session.question_number,
+                            "total_questions": len(session.questions),
+                            "current_question": current_q_text,
+                            "ready_to_finish": is_ready_to_finish,
+                            "transcript": [
+                                turn.model_dump(mode="json") for turn in session.transcript
+                            ],
+                        }
+                    )
+                    if session.question_number == 0:
+                        await _send_next_question(websocket, session, text_to_speech)
+                    elif is_ready_to_finish:
+                        await websocket.send_json(
+                            {
+                                "event": "ready_to_finish",
+                                "question_count": session.question_number,
+                            }
+                        )
 
                 elif event == "answer":
                     if session is None:
@@ -349,7 +452,7 @@ def create_app(
                     await finalize_session("student_requested")
                     return
                 else:
-                    raise ValueError("event must be start, answer, audio_answer, or finish")
+                    raise ValueError("event must be start, resume, answer, audio_answer, or finish")
         except WebSocketDisconnect:
             if session is not None and interview_id and session.transcript:
                 with contextlib.suppress(Exception):

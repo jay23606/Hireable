@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Sparkles,
   PhoneOff,
+  RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -35,6 +36,71 @@ interface TextInterviewChatProps {
   onAbandon?: () => void;
 }
 
+interface PersistedTextInterviewState {
+  messages: LiveKitTranscriptEntry[];
+  questionCount: number;
+  draftAnswer: string;
+  startedAt: string;
+  readyToFinish: boolean;
+}
+
+function getStorageKey(interviewId: string): string {
+  return `text_interview_state_${interviewId}`;
+}
+
+function loadPersistedTextState(interviewId: string): PersistedTextInterviewState | null {
+  if (typeof window === 'undefined' || !interviewId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(getStorageKey(interviewId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const messages = Array.isArray(record.messages)
+      ? (record.messages as LiveKitTranscriptEntry[])
+      : [];
+    const questionCount =
+      typeof record.questionCount === 'number' && Number.isFinite(record.questionCount)
+        ? Math.max(0, Math.floor(record.questionCount))
+        : 0;
+    const draftAnswer = typeof record.draftAnswer === 'string' ? record.draftAnswer : '';
+    const startedAt =
+      typeof record.startedAt === 'string' && record.startedAt
+        ? record.startedAt
+        : new Date().toISOString();
+    const readyToFinish = record.readyToFinish === true;
+    return { messages, questionCount, draftAnswer, startedAt, readyToFinish };
+  } catch {
+    return null;
+  }
+}
+
+function clearPersistedTextState(interviewId: string): void {
+  if (typeof window === 'undefined' || !interviewId) return;
+  try {
+    window.sessionStorage.removeItem(getStorageKey(interviewId));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function toBackendTranscriptTurns(
+  entries: ReadonlyArray<LiveKitTranscriptEntry>,
+  startedAt: string
+): Array<{ speaker: 'ai' | 'student'; text: string; turn_id: number; timestamp_sec: number }> {
+  const startMs = new Date(startedAt).getTime();
+  return entries
+    .filter((entry) => entry.text.trim().length > 0)
+    .map((entry, idx) => ({
+      speaker: entry.speaker === 'student' ? 'student' : 'ai',
+      text: entry.text.trim(),
+      turn_id: idx + 1,
+      timestamp_sec: Number.isFinite(startMs)
+        ? Math.max(0, Number(((entry.timestamp - startMs) / 1000).toFixed(2)))
+        : idx,
+    }));
+}
+
 export function TextInterviewChat({
   interviewId,
   targetRole,
@@ -46,24 +112,61 @@ export function TextInterviewChat({
   onFinish,
   onAbandon,
 }: TextInterviewChatProps) {
-  const [messages, setMessages] = useState<LiveKitTranscriptEntry[]>([]);
-  const [inputAnswer, setInputAnswer] = useState('');
+  const initialSnapshotRef = useRef<PersistedTextInterviewState | null>(null);
+  if (initialSnapshotRef.current === null && typeof window !== 'undefined') {
+    initialSnapshotRef.current = loadPersistedTextState(interviewId);
+  }
+
+  const [messages, setMessages] = useState<LiveKitTranscriptEntry[]>(
+    () => initialSnapshotRef.current?.messages ?? []
+  );
+  const [inputAnswer, setInputAnswer] = useState(
+    () => initialSnapshotRef.current?.draftAnswer ?? ''
+  );
   const [isWaitingResponse, setIsWaitingResponse] = useState(false);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'finishing' | 'error'>('connecting');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [readyToFinish, setReadyToFinish] = useState(false);
-  const [questionCount, setQuestionCount] = useState(0);
-  const [startedAt] = useState(() => new Date().toISOString());
+  const [readyToFinish, setReadyToFinish] = useState(
+    () => initialSnapshotRef.current?.readyToFinish ?? false
+  );
+  const [questionCount, setQuestionCount] = useState(
+    () => initialSnapshotRef.current?.questionCount ?? 0
+  );
+  const [startedAt] = useState(
+    () => initialSnapshotRef.current?.startedAt ?? new Date().toISOString()
+  );
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
 
   const socketRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<LiveKitTranscriptEntry[]>([]);
+  const questionCountRef = useRef(questionCount);
   const finishRequestedRef = useRef(false);
   const finishDeliveredRef = useRef(false);
   const finishFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasAutoRetriedRef = useRef(false);
   messagesRef.current = messages;
+  questionCountRef.current = questionCount;
   const statusRef = useRef(status);
   statusRef.current = status;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !interviewId) return;
+    if (finishDeliveredRef.current) return;
+    try {
+      const snapshot: PersistedTextInterviewState = {
+        messages,
+        questionCount,
+        draftAnswer: inputAnswer,
+        startedAt,
+        readyToFinish,
+      };
+      window.sessionStorage.setItem(getStorageKey(interviewId), JSON.stringify(snapshot));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [inputAnswer, interviewId, messages, questionCount, readyToFinish, startedAt]);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -92,27 +195,55 @@ export function TextInterviewChat({
             return;
           }
           setStatus('connected');
-          // Send start event
-          ws.send(
-            JSON.stringify({
-              event: 'start',
-              interview_id: interviewId,
-              auth_token: authToken,
-              student_id: userId,
-              session_config: {
-                target_duration_minutes: durationMinutes,
-                role_category: targetRole,
-                difficulty,
-                focus_topics: topics || [],
-                experience_level: experienceLevel,
-              },
-              resume: {
-                name: 'Candidate',
-                target_role: targetRole,
-                text: topics?.length ? `Key topics: ${topics.join(', ')}` : targetRole,
-              },
-            })
-          );
+          setErrorMessage(null);
+          hasAutoRetriedRef.current = false;
+
+          const existingMessages = messagesRef.current;
+          const existingQuestionCount = questionCountRef.current;
+          const shouldResume = existingQuestionCount > 0 || existingMessages.length > 0;
+          const sessionConfigPayload = {
+            target_duration_minutes: durationMinutes,
+            role_category: targetRole,
+            difficulty,
+            focus_topics: topics || [],
+            experience_level: experienceLevel,
+          };
+          const resumePayload = {
+            name: 'Candidate',
+            target_role: targetRole,
+            text: topics?.length ? `Key topics: ${topics.join(', ')}` : targetRole,
+          };
+
+          if (shouldResume) {
+            const elapsedSeconds = Math.max(
+              0,
+              (Date.now() - new Date(startedAt).getTime()) / 1000
+            );
+            ws.send(
+              JSON.stringify({
+                event: 'resume',
+                interview_id: interviewId,
+                auth_token: authToken,
+                student_id: userId,
+                question_number: existingQuestionCount,
+                transcript: toBackendTranscriptTurns(existingMessages, startedAt),
+                elapsed_seconds: Number.isFinite(elapsedSeconds) ? elapsedSeconds : undefined,
+                session_config: sessionConfigPayload,
+                resume: resumePayload,
+              })
+            );
+          } else {
+            ws.send(
+              JSON.stringify({
+                event: 'start',
+                interview_id: interviewId,
+                auth_token: authToken,
+                student_id: userId,
+                session_config: sessionConfigPayload,
+                resume: resumePayload,
+              })
+            );
+          }
         };
 
         ws.onmessage = (event) => {
@@ -130,6 +261,25 @@ export function TextInterviewChat({
                 final: true,
               };
               setMessages((prev) => [...prev, entry]);
+            } else if (data.event === 'resumed') {
+              const serverQNum =
+                typeof data.question_number === 'number' ? data.question_number : questionCountRef.current;
+              setQuestionCount(serverQNum);
+              setReadyToFinish(Boolean(data.ready_to_finish));
+              setIsWaitingResponse(false);
+              if (Array.isArray(data.transcript) && data.transcript.length > 0 && messagesRef.current.length === 0) {
+                const restored: LiveKitTranscriptEntry[] = data.transcript.map(
+                  (turn: { speaker?: string; text?: string; turn_id?: number; timestamp_sec?: number }, idx: number) => ({
+                    id: `resumed_${turn.turn_id ?? idx + 1}`,
+                    speaker: turn.speaker === 'student' ? 'student' : 'interviewer',
+                    text: String(turn.text || ''),
+                    timestamp: Date.now() + idx,
+                    final: true,
+                  })
+                );
+                setMessages(restored);
+              }
+              toast.info(`Reconnected at question ${Math.max(1, serverQNum)}. Your progress is intact.`);
             } else if (data.event === 'question') {
               const text = String(data.text || '');
               const entry: LiveKitTranscriptEntry = {
@@ -159,6 +309,7 @@ export function TextInterviewChat({
             } else if (data.event === 'result') {
               if (finishDeliveredRef.current) return;
               finishDeliveredRef.current = true;
+              clearPersistedTextState(interviewId);
               if (finishFallbackRef.current) clearTimeout(finishFallbackRef.current);
               const rawResult = data.result || data;
               const normalized = normalizeInterviewResult(rawResult);
@@ -182,8 +333,18 @@ export function TextInterviewChat({
         };
 
         ws.onclose = () => {
-          if (!isCancelled && statusRef.current !== 'finishing') {
+          if (!isCancelled && statusRef.current !== 'finishing' && !finishDeliveredRef.current) {
             setStatus('error');
+            setIsWaitingResponse(false);
+            if (!hasAutoRetriedRef.current && (questionCountRef.current > 0 || messagesRef.current.length > 0)) {
+              hasAutoRetriedRef.current = true;
+              autoReconnectTimerRef.current = setTimeout(() => {
+                if (!isCancelled && !finishDeliveredRef.current) {
+                  setStatus('connecting');
+                  setReconnectAttempt((attempt) => attempt + 1);
+                }
+              }, 1000);
+            }
           }
         };
       } catch (err) {
@@ -202,8 +363,9 @@ export function TextInterviewChat({
         socketRef.current.close();
       }
       if (finishFallbackRef.current) clearTimeout(finishFallbackRef.current);
+      if (autoReconnectTimerRef.current) clearTimeout(autoReconnectTimerRef.current);
     };
-  }, [difficulty, durationMinutes, experienceLevel, interviewId, onFinish, targetRole, topics, userId]);
+  }, [difficulty, durationMinutes, experienceLevel, interviewId, onFinish, reconnectAttempt, startedAt, targetRole, topics, userId]);
 
   const handleSendAnswer = () => {
     const text = inputAnswer.trim();
@@ -241,12 +403,14 @@ export function TextInterviewChat({
       finishFallbackRef.current = setTimeout(() => {
         if (finishDeliveredRef.current) return;
         finishDeliveredRef.current = true;
+        clearPersistedTextState(interviewId);
         const synthesized = compileInterviewResults(targetRole, messagesRef.current);
         synthesized.transcript = messagesRef.current;
         void onFinish(synthesized, messagesRef.current);
       }, 3000);
     } else {
       finishDeliveredRef.current = true;
+      clearPersistedTextState(interviewId);
       const synthesized = compileInterviewResults(targetRole, messagesRef.current);
       synthesized.transcript = messagesRef.current;
       void onFinish(synthesized, messagesRef.current);
@@ -274,7 +438,10 @@ export function TextInterviewChat({
           <Button
             variant="ghost"
             size="sm"
-            onClick={onAbandon}
+            onClick={() => {
+              clearPersistedTextState(interviewId);
+              onAbandon?.();
+            }}
             className="text-stone-400 hover:text-stone-200 hover:bg-stone-800 text-xs gap-1.5"
           >
             <PhoneOff className="h-3.5 w-3.5 text-red-400" /> End Viva
@@ -294,9 +461,25 @@ export function TextInterviewChat({
             )}
 
             {status === 'error' && (
-              <div className="flex items-center gap-2 rounded-xl border border-red-900/50 bg-red-950/30 p-4 text-xs text-red-300">
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-                <span>{errorMessage || 'Connection failed.'}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-900/50 bg-red-950/30 p-4 text-xs text-red-300">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+                  <span>{errorMessage || 'Connection failed.'}</span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    hasAutoRetriedRef.current = false;
+                    setStatus('connecting');
+                    setErrorMessage(null);
+                    setReconnectAttempt((attempt) => attempt + 1);
+                  }}
+                  className="h-7 border-red-800 bg-red-950/50 text-red-100 hover:bg-red-900/60 text-xs gap-1.5"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reconnect &amp; Resume
+                </Button>
               </div>
             )}
 
