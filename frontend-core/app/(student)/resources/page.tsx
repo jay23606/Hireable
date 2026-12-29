@@ -23,15 +23,24 @@ export default function ResourcesPage() {
     if (!user || (!resume && !linkedin)) return;
     setSaving(true);
     setMessage(null);
+    const previousResumePath = profile?.resumePdfPath;
+    const previousLinkedinPath = profile?.linkedinPdfPath;
     try {
       const changes: { resume_pdf_path?: string; linkedin_pdf_path?: string; updated_at: string } = {
         updated_at: new Date().toISOString(),
       };
       if (resume) {
-        const path = `${user.id}/resume.pdf`;
+        const isDocx =
+          resume.name.toLowerCase().endsWith('.docx') ||
+          resume.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        const ext = isDocx ? 'docx' : 'pdf';
+        const path = `${user.id}/resume.${ext}`;
+        const contentType = isDocx
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'application/pdf';
         const { error } = await supabase.storage.from('candidate-documents').upload(path, resume, {
           upsert: true,
-          contentType: 'application/pdf',
+          contentType,
         });
         if (error) throw error;
         changes.resume_pdf_path = path;
@@ -47,9 +56,33 @@ export default function ResourcesPage() {
       }
       const { error } = await supabase.from('profiles').update(changes).eq('id', user.id);
       if (error) throw error;
+
+      const stalePaths: string[] = [];
+      if (changes.resume_pdf_path && previousResumePath && previousResumePath !== changes.resume_pdf_path) {
+        stalePaths.push(previousResumePath);
+      }
+      if (changes.linkedin_pdf_path && previousLinkedinPath && previousLinkedinPath !== changes.linkedin_pdf_path) {
+        stalePaths.push(previousLinkedinPath);
+      }
+
+      let cleanupWarning: string | null = null;
+      if (stalePaths.length > 0) {
+        try {
+          const { error: removeError } = await supabase.storage.from('candidate-documents').remove(stalePaths);
+          if (removeError) {
+            cleanupWarning = `Documents updated, but failed to remove old file(s): ${removeError.message}`;
+          }
+        } catch (cleanupErr: unknown) {
+          const msg = cleanupErr instanceof Error ? cleanupErr.message : 'Storage cleanup failed.';
+          cleanupWarning = `Documents updated, but failed to remove old file(s): ${msg}`;
+        }
+      }
+
       setResume(null);
       setLinkedin(null);
-      setMessage('Documents updated. Run the review again to refresh your analysis.');
+      setMessage(
+        cleanupWarning ?? 'Documents updated. Run the review again to refresh your analysis.',
+      );
       await hydrate(user.id);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Document replacement failed.');
@@ -116,7 +149,9 @@ export default function ResourcesPage() {
               file={resume}
               existingPath={profile?.resumePdfPath}
               progress={saving && resume ? 50 : 0}
+              allowDocx
               onChange={setResume}
+              onClear={() => setResume(null)}
             />
             <PdfDropzone
               label="LinkedIn profile export"
@@ -124,6 +159,7 @@ export default function ResourcesPage() {
               existingPath={profile?.linkedinPdfPath}
               progress={saving && linkedin ? 50 : 0}
               onChange={setLinkedin}
+              onClear={() => setLinkedin(null)}
             />
           </div>
           <Button

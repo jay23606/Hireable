@@ -31,10 +31,70 @@ import { READINESS_CATEGORY_LABELS, readinessTier } from '@/lib/dashboard-readin
 import { useAuthStore } from '@/stores/auth-store';
 import { useProfileStore } from '@/stores/profile-store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase-client';
-import { validatePdf, validateResumeFile, normalizeUsername, sanitizeUsername } from '@/lib/onboarding';
+import {
+  validatePdf,
+  validateResumeFile,
+  normalizeCodingProfileUrl,
+  sanitizeUsername,
+} from '@/lib/onboarding';
 import type { ProjectItem } from '@/types';
 
 type DocumentKind = 'resume' | 'linkedin';
+
+function isDocxFile(file: File): boolean {
+  return (
+    file.name.toLowerCase().endsWith('.docx') ||
+    file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+}
+
+const OPTIONAL_PROFILE_COLUMNS = [
+  'leetcode_url',
+  'coding_profile_url',
+  'linkedin_url',
+  'linkedin_text',
+] as const;
+
+type OptionalProfileColumn = (typeof OPTIONAL_PROFILE_COLUMNS)[number];
+
+function getMissingOptionalProfileColumn(
+  error: { message?: string; code?: string },
+  payload: Record<string, unknown>,
+): OptionalProfileColumn | null {
+  const message = error.message || '';
+  const isMissingColumnError =
+    error.code === 'PGRST204' ||
+    error.code === '42703' ||
+    /could not find the ['"]?\w+['"]? column/i.test(message) ||
+    /column ['"]?(?:\w+\.)?\w+['"]? (?:of relation .+? )?does not exist/i.test(message);
+
+  if (!isMissingColumnError) return null;
+
+  const matchedCol =
+    message.match(/could not find the ['"]?(\w+)['"]? column/i)?.[1] ??
+    message.match(/column ['"]?(?:\w+\.)?(\w+)['"]? (?:of relation .+? )?does not exist/i)?.[1];
+
+  if (!matchedCol) return null;
+  const normalized = matchedCol.toLowerCase();
+  return (
+    OPTIONAL_PROFILE_COLUMNS.find(
+      (col) => col === normalized && Object.prototype.hasOwnProperty.call(payload, col),
+    ) ?? null
+  );
+}
+
+async function cleanupSupersededStorageFile(
+  previousPath: string | undefined,
+  nextPath: string,
+): Promise<string | null> {
+  if (!previousPath || previousPath === nextPath) return null;
+  try {
+    const { error } = await supabase.storage.from('candidate-documents').remove([previousPath]);
+    return error ? error.message : null;
+  } catch (err: unknown) {
+    return err instanceof Error ? err.message : 'Storage cleanup failed.';
+  }
+}
 
 function formatScoreUpdatedAt(value?: string): string {
   if (!value) return 'Waiting for the first completed analysis';
@@ -65,7 +125,7 @@ export default function ProfilePage() {
   );
 
   const [displayName, setDisplayName] = useState('');
-  const [targetRole, setTargetRole] = useState('Full-Stack Software Engineer');
+  const [targetRole, setTargetRole] = useState('');
   const [github, setGithub] = useState('');
   const [leetcodeUrl, setLeetcodeUrl] = useState('');
   const [linkedinUrl, setLinkedinUrl] = useState('');
@@ -75,6 +135,8 @@ export default function ProfilePage() {
 
   const [newResume, setNewResume] = useState<File | null>(null);
   const [newLinkedIn, setNewLinkedIn] = useState<File | null>(null);
+  const [isDraggingResume, setIsDraggingResume] = useState(false);
+  const [isDraggingLinkedin, setIsDraggingLinkedin] = useState(false);
 
   // Modals & Inline Editors for "Manage Data"
   const [editingField, setEditingField] = useState<'github' | 'leetcode' | 'linkedinUrl' | 'linkedinText' | null>(null);
@@ -123,7 +185,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (candidate) {
       setDisplayName(candidate.displayName || '');
-      setTargetRole(candidate.targetRole || 'Full-Stack Software Engineer');
+      setTargetRole(candidate.targetRole || '');
       setGithub(candidate.githubUsername || '');
       setLeetcodeUrl(candidate.leetcodeUrl || '');
       setLinkedinUrl(candidate.linkedinUrl || '');
@@ -151,8 +213,9 @@ export default function ProfilePage() {
       return;
     }
 
+    const previousPath = kind === 'resume' ? candidate?.resumePdfPath : candidate?.linkedinPdfPath;
     try {
-      const isDocx = file.name.toLowerCase().endsWith('.docx');
+      const isDocx = kind === 'resume' && isDocxFile(file);
       const ext = kind === 'resume' ? (isDocx ? 'docx' : 'pdf') : 'pdf';
       const path = `${user.id}/${kind}.${ext}`;
       const contentType = isDocx
@@ -176,9 +239,13 @@ export default function ProfilePage() {
 
       if (dbError) throw dbError;
 
+      const cleanupError = await cleanupSupersededStorageFile(previousPath, path);
       const recalculated = await analyze(user.id);
-      if (recalculated) {
-        toast.success(`${kind === 'resume' ? 'Resume' : 'LinkedIn document'} updated and scores recalculated.`);
+      const docLabel = kind === 'resume' ? 'Resume' : 'LinkedIn document';
+      if (cleanupError) {
+        toast.warning(`${docLabel} updated, but failed to remove previous file (${cleanupError}).${recalculated ? '' : ' Score recalculation also failed.'}`);
+      } else if (recalculated) {
+        toast.success(`${docLabel} updated and scores recalculated.`);
       } else if (useProfileStore.getState().analysisStage === 'cancelled') {
         toast.info('Analysis cancelled. Previously saved scores remain unchanged.');
       } else {
@@ -199,7 +266,13 @@ export default function ProfilePage() {
     }
 
     try {
-      await supabase.storage.from('candidate-documents').remove([currentPath]);
+      const { error: removeError } = await supabase.storage
+        .from('candidate-documents')
+        .remove([currentPath]);
+      if (removeError) {
+        throw new Error(removeError.message || 'Failed to delete document from storage.');
+      }
+
       const columnToUpdate = kind === 'resume' ? 'resume_pdf_path' : 'linkedin_pdf_path';
       const { error: dbError } = await supabase
         .from('profiles')
@@ -214,8 +287,15 @@ export default function ProfilePage() {
       if (kind === 'resume') setNewResume(null);
       else setNewLinkedIn(null);
 
-      await analyze(user.id);
-      toast.success(`${kind === 'resume' ? 'Resume' : 'LinkedIn document'} deleted.`);
+      const docLabel = kind === 'resume' ? 'Resume' : 'LinkedIn document';
+      const recalculated = await analyze(user.id);
+      if (recalculated) {
+        toast.success(`${docLabel} deleted and scores recalculated.`);
+      } else if (useProfileStore.getState().analysisStage === 'cancelled') {
+        toast.info(`${docLabel} deleted. Analysis cancelled; previously saved scores remain unchanged.`);
+      } else {
+        toast.warning(`${docLabel} deleted, but score recalculation failed. Use Re-Evaluate after checking the analysis service.`);
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to delete document.');
     }
@@ -243,8 +323,12 @@ export default function ProfilePage() {
         setGithub(cleanVal || '');
       } else if (editingField === 'leetcode') {
         dbColumn = 'leetcode_url';
-        const rawHandle = cleanVal ? sanitizeUsername(cleanVal) : null;
-        cleanVal = rawHandle ? `https://leetcode.com/u/${rawHandle}` : null;
+        const normalized = normalizeCodingProfileUrl(cleanVal);
+        if (normalized.error) {
+          toast.error(normalized.error);
+          return;
+        }
+        cleanVal = normalized.url;
         setLeetcodeUrl(cleanVal || '');
       } else if (editingField === 'linkedinUrl') {
         dbColumn = 'linkedin_url';
@@ -314,8 +398,14 @@ export default function ProfilePage() {
       else if (field === 'linkedinUrl') setLinkedinUrl('');
       else if (field === 'linkedinText') setLinkedinText('');
 
-      await analyze(user.id);
-      toast.success('Data point deleted.');
+      const recalculated = await analyze(user.id);
+      if (recalculated) {
+        toast.success('Data point deleted and scores recalculated.');
+      } else if (useProfileStore.getState().analysisStage === 'cancelled') {
+        toast.info('Data point deleted. Analysis cancelled; previously saved scores remain unchanged.');
+      } else {
+        toast.warning('Data point deleted, but score recalculation failed. Use Re-Evaluate after checking the analysis service.');
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to delete data point.');
     }
@@ -509,14 +599,29 @@ export default function ProfilePage() {
       return;
     }
 
+    const trimmedDisplayName = displayName.trim();
+    if (!trimmedDisplayName) {
+      toast.error('Display name cannot be empty.');
+      return;
+    }
+
+    const normalizedCodingProfile = normalizeCodingProfileUrl(leetcodeUrl);
+    if (normalizedCodingProfile.error) {
+      toast.error(normalizedCodingProfile.error);
+      return;
+    }
+
     let profileSaved = false;
+    const previousResumePath = candidate?.resumePdfPath;
+    const previousLinkedinPath = candidate?.linkedinPdfPath;
+    const partialWarnings: string[] = [];
     setIsSaving(true);
     try {
       let resumePath = candidate?.resumePdfPath;
       let linkedinPath = candidate?.linkedinPdfPath;
 
       if (newResume) {
-        const isDocx = newResume.name.toLowerCase().endsWith('.docx');
+        const isDocx = isDocxFile(newResume);
         const ext = isDocx ? 'docx' : 'pdf';
         const path = `${currentUser.id}/resume.${ext}`;
         const contentType = isDocx
@@ -540,19 +645,17 @@ export default function ProfilePage() {
       }
 
       let updateSuccessful = false;
+      let shouldFallbackToSupabase = false;
       try {
-        const rawHandle = leetcodeUrl ? sanitizeUsername(leetcodeUrl) : null;
-        const canonicalLeetcodeUrl = rawHandle ? `https://leetcode.com/u/${rawHandle}` : null;
-
         const patchRes = await fetch('/api/profile', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             userId: currentUser.id,
-            displayName: displayName.trim(),
+            displayName: trimmedDisplayName,
             targetRole: targetRole.trim(),
             githubUsername: github ? sanitizeUsername(github) : null,
-            leetcodeUrl: canonicalLeetcodeUrl,
+            leetcodeUrl: normalizedCodingProfile.url,
             linkedinUrl: linkedinUrl.trim() || null,
             linkedinText: linkedinText.trim() || null,
             projects: projects.length > 0 ? projects : null,
@@ -560,25 +663,42 @@ export default function ProfilePage() {
             linkedinPath,
           }),
         });
+        const patchBody = (await patchRes.json().catch(() => null)) as {
+          error?: string;
+          partial?: boolean;
+          warnings?: string[];
+          droppedFields?: string[];
+        } | null;
+
         if (patchRes.ok) {
           updateSuccessful = true;
+          const warnings = patchBody?.warnings;
+          if (Array.isArray(warnings) && warnings.length > 0) {
+            partialWarnings.push(...warnings);
+          } else if (patchBody?.partial && Array.isArray(patchBody.droppedFields) && patchBody.droppedFields.length > 0) {
+            partialWarnings.push(`Some fields could not be saved: ${patchBody.droppedFields.join(', ')}.`);
+          }
+        } else {
+          throw new Error(patchBody?.error || 'Failed to save profile.');
         }
-      } catch {
-        // Fallback to direct client Supabase query below
+      } catch (apiError: unknown) {
+        // Fall back to direct Supabase upsert only when the API request itself fails due to network issues.
+        if (apiError instanceof TypeError) {
+          shouldFallbackToSupabase = true;
+        } else {
+          throw apiError;
+        }
       }
 
-      if (!updateSuccessful) {
-        const rawHandle = leetcodeUrl ? sanitizeUsername(leetcodeUrl) : null;
-        const canonicalLeetcodeUrl = rawHandle ? `https://leetcode.com/u/${rawHandle}` : null;
-
+      if (!updateSuccessful && shouldFallbackToSupabase) {
         const fullPayload: Record<string, unknown> = {
           id: currentUser.id,
           email: currentUser.email,
           role: currentUser.role || 'student',
-          display_name: displayName.trim(),
-          target_role: targetRole.trim(),
+          display_name: trimmedDisplayName,
+          target_role: targetRole.trim() || null,
           github_username: github ? sanitizeUsername(github) : null,
-          leetcode_url: canonicalLeetcodeUrl,
+          leetcode_url: normalizedCodingProfile.url,
           linkedin_url: linkedinUrl.trim() || null,
           linkedin_text: linkedinText.trim() || null,
           projects: projects.length > 0 ? projects : null,
@@ -587,34 +707,46 @@ export default function ProfilePage() {
           updated_at: new Date().toISOString(),
         };
 
-        const { error: profileError } = await supabase
-          .from('profiles')
-          .upsert(fullPayload, { onConflict: 'id' });
+        const droppedColumns: OptionalProfileColumn[] = [];
+        for (let attempt = 0; attempt <= OPTIONAL_PROFILE_COLUMNS.length; attempt += 1) {
+          const { error: profileError } = await supabase
+            .from('profiles')
+            .upsert(fullPayload, { onConflict: 'id' });
 
-        if (profileError) {
-          // If leetcode_url, linkedin_url or linkedin_text is not yet in the DB schema, retry without them
-          const errStr = (profileError.message || '').toLowerCase();
-          if (
-            profileError.code === 'PGRST204' ||
-            errStr.includes('leetcode_url') ||
-            errStr.includes('linkedin_url') ||
-            errStr.includes('linkedin_text') ||
-            errStr.includes('column')
-          ) {
-            delete fullPayload.leetcode_url;
-            delete fullPayload.linkedin_url;
-            delete fullPayload.linkedin_text;
-            const { error: retryError } = await supabase
-              .from('profiles')
-              .upsert(fullPayload, { onConflict: 'id' });
-            if (retryError) throw retryError;
-          } else {
+          if (!profileError) {
+            break;
+          }
+
+          const missingColumn = getMissingOptionalProfileColumn(profileError, fullPayload);
+          if (!missingColumn) {
             throw profileError;
           }
+
+          delete fullPayload[missingColumn];
+          droppedColumns.push(missingColumn);
+        }
+
+        if (droppedColumns.length > 0) {
+          partialWarnings.push(
+            `Saved core profile, but could not save ${droppedColumns.join(', ')} because the database schema is missing those column(s).`,
+          );
         }
       }
 
       profileSaved = true;
+
+      if (newResume && resumePath) {
+        const cleanupError = await cleanupSupersededStorageFile(previousResumePath, resumePath);
+        if (cleanupError) {
+          partialWarnings.push(`Failed to remove old resume file (${cleanupError}).`);
+        }
+      }
+      if (newLinkedIn && linkedinPath) {
+        const cleanupError = await cleanupSupersededStorageFile(previousLinkedinPath, linkedinPath);
+        if (cleanupError) {
+          partialWarnings.push(`Failed to remove old LinkedIn file (${cleanupError}).`);
+        }
+      }
 
       // If the student changed their target role, invalidate stale job cache
       // and trigger a fresh job discovery in the background (fire-and-forget).
@@ -639,12 +771,19 @@ export default function ProfilePage() {
         })();
       }
 
+      setNewResume(null);
+      setNewLinkedIn(null);
       const currentUserId = currentUser.id;
       const recalculated = await analyze(currentUserId);
 
-      setNewResume(null);
-      setNewLinkedIn(null);
-      if (recalculated) {
+      if (partialWarnings.length > 0) {
+        const recalcSuffix = recalculated
+          ? ''
+          : useProfileStore.getState().analysisStage === 'cancelled'
+            ? ' Analysis was cancelled.'
+            : ' Score recalculation also failed.';
+        toast.warning(`${partialWarnings.join(' ')}${recalcSuffix}`);
+      } else if (recalculated) {
         const latestReview = useProfileStore.getState().review?.result as Record<string, unknown> | undefined;
         const hasInvalidLinks = Boolean(latestReview?.github_error) || Boolean(latestReview?.leetcode_error);
         if (hasInvalidLinks) {
@@ -660,7 +799,7 @@ export default function ProfilePage() {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Failed to update profile.';
       if (profileSaved) {
-        toast.success('Profile updated successfully.');
+        toast.warning(`Profile saved, but score recalculation failed: ${message}`);
       } else {
         toast.error(message);
       }
@@ -870,61 +1009,147 @@ export default function ProfilePage() {
           <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2">
             {/* Resume Dropzone */}
             <div>
-              <label className="mb-2 block text-xs font-semibold text-stone-300">
+              <label htmlFor="profile-resume-input" className="mb-2 block text-xs font-semibold text-stone-300">
                 Resume PDF or DOCX (Active in copilot)
               </label>
               <div
-                onClick={() => document.getElementById('profile-resume-input')?.click()}
-                className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-orange-500/30 bg-stone-950 p-5 transition-all hover:border-orange-500 hover:bg-orange-500/10 active:border-orange-500"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingResume(true);
+                }}
+                onDragLeave={() => setIsDraggingResume(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingResume(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) selectDocument('resume', file);
+                }}
+                className={`relative rounded-xl border border-dashed bg-stone-950 p-5 transition-all ${
+                  isDraggingResume
+                    ? 'border-orange-500 bg-orange-500/15'
+                    : 'border-orange-500/30 hover:border-orange-500 hover:bg-orange-500/10 active:border-orange-500'
+                }`}
               >
-                <input
-                  id="profile-resume-input"
-                  type="file"
-                  accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const file = e.currentTarget.files?.[0];
-                    if (file) selectDocument('resume', file);
-                    e.currentTarget.value = '';
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => document.getElementById('profile-resume-input')?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      document.getElementById('profile-resume-input')?.click();
+                    }
                   }}
-                />
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-500">
-                  {newResume ? <FileCheck2 className="h-5 w-5 text-orange-500" /> : <FileUp className="h-5 w-5 text-orange-500" />}
+                  className="flex cursor-pointer flex-col items-center justify-center focus:outline-none"
+                >
+                  <input
+                    id="profile-resume-input"
+                    type="file"
+                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      if (file) selectDocument('resume', file);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-500">
+                    {newResume ? <FileCheck2 className="h-5 w-5 text-orange-500" /> : <FileUp className="h-5 w-5 text-orange-500" />}
+                  </div>
+                  <p className="mt-2 max-w-full truncate text-xs font-semibold text-stone-100">
+                    {newResume ? newResume.name : 'Upload New Resume (PDF / DOCX)'}
+                  </p>
+                  <p className="text-[10px] text-stone-400">Drag & drop or browse • Max 10 MB</p>
                 </div>
-                <p className="mt-2 text-xs font-semibold text-stone-100">
-                  {newResume ? newResume.name : 'Upload New Resume (PDF / DOCX)'}
-                </p>
-                <p className="text-[10px] text-stone-400">Max 10 MB • Re-indexes skill graph</p>
+                {newResume && (
+                  <div className="mt-3 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNewResume(null);
+                      }}
+                      aria-label="Cancel selected resume"
+                      className="inline-flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-stone-300 transition-colors hover:border-stone-600 hover:text-stone-100"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>Cancel</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             {/* LinkedIn Dropzone */}
             <div>
-              <label className="mb-2 block text-xs font-semibold text-stone-300">
+              <label htmlFor="profile-linkedin-input" className="mb-2 block text-xs font-semibold text-stone-300">
                 LinkedIn Export PDF
               </label>
               <div
-                onClick={() => document.getElementById('profile-linkedin-input')?.click()}
-                className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-orange-500/30 bg-stone-950 p-5 transition-all hover:border-orange-500 hover:bg-orange-500/10 active:border-orange-500"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingLinkedin(true);
+                }}
+                onDragLeave={() => setIsDraggingLinkedin(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingLinkedin(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) selectDocument('linkedin', file);
+                }}
+                className={`relative rounded-xl border border-dashed bg-stone-950 p-5 transition-all ${
+                  isDraggingLinkedin
+                    ? 'border-orange-500 bg-orange-500/15'
+                    : 'border-orange-500/30 hover:border-orange-500 hover:bg-orange-500/10 active:border-orange-500'
+                }`}
               >
-                <input
-                  id="profile-linkedin-input"
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const file = e.currentTarget.files?.[0];
-                    if (file) selectDocument('linkedin', file);
-                    e.currentTarget.value = '';
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => document.getElementById('profile-linkedin-input')?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      document.getElementById('profile-linkedin-input')?.click();
+                    }
                   }}
-                />
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-500">
-                  {newLinkedIn ? <FileCheck2 className="h-5 w-5 text-orange-500" /> : <FolderSync className="h-5 w-5 text-orange-500" />}
+                  className="flex cursor-pointer flex-col items-center justify-center focus:outline-none"
+                >
+                  <input
+                    id="profile-linkedin-input"
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      if (file) selectDocument('linkedin', file);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-500">
+                    {newLinkedIn ? <FileCheck2 className="h-5 w-5 text-orange-500" /> : <FolderSync className="h-5 w-5 text-orange-500" />}
+                  </div>
+                  <p className="mt-2 max-w-full truncate text-xs font-semibold text-stone-100">
+                    {newLinkedIn ? newLinkedIn.name : 'Upload New LinkedIn PDF'}
+                  </p>
+                  <p className="text-[10px] text-stone-400">Drag & drop or browse • PDF only</p>
                 </div>
-                <p className="mt-2 text-xs font-semibold text-stone-100">
-                  {newLinkedIn ? newLinkedIn.name : 'Upload New LinkedIn PDF'}
-                </p>
-                <p className="text-[10px] text-stone-400">Exports experience bullets</p>
+                {newLinkedIn && (
+                  <div className="mt-3 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNewLinkedIn(null);
+                      }}
+                      aria-label="Cancel selected LinkedIn PDF"
+                      className="inline-flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-stone-300 transition-colors hover:border-stone-600 hover:text-stone-100"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>Cancel</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>

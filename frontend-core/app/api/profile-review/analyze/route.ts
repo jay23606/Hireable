@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getProfileReviewBaseUrl, serviceRequest } from '@/lib/backend-services';
 import { normalizeUserProfile, isRecord } from '@/lib/profile-adapters';
@@ -7,7 +8,11 @@ import {
   normalizeLeetCodeStats,
   type LeetCodeStats,
 } from '@/lib/leetcode';
-import { sanitizeUsername } from '@/lib/onboarding';
+import {
+  extractLeetCodeHandle,
+  normalizeCodingProfileUrl,
+  sanitizeUsername,
+} from '@/lib/onboarding';
 import {
   createIdlePillarState,
   encodeNdjsonEvent,
@@ -228,12 +233,7 @@ async function computeProjectsScore(
 }
 
 function extractLeetcodeUsername(raw: string): string {
-  const cleaned = raw.trim().split('?')[0].split('#')[0].replace(/\/+$/, '');
-  const match = cleaned.match(/leetcode\.(?:com|cn)\/(?:u\/)?([a-zA-Z0-9_\-\.]+)/i);
-  if (match) return match[1];
-  const simple = cleaned.replace(/^@/, '');
-  if (/^[a-zA-Z0-9_\-\.]+$/.test(simple)) return simple;
-  return '';
+  return extractLeetCodeHandle(raw);
 }
 
 async function computeCodingPracticeScore(
@@ -869,6 +869,7 @@ interface StreamAnalyzeContext {
   effectiveLinkedinPath: string | undefined;
   effectiveGithubUsername: string;
   effectiveLeetcodeUrl: string;
+  hasNonLeetcodeCodingUrl: boolean;
   forceRefresh: boolean;
 }
 
@@ -897,6 +898,7 @@ function buildStreamingResponse(ctx: StreamAnalyzeContext): NextResponse {
     effectiveLinkedinPath,
     effectiveGithubUsername,
     effectiveLeetcodeUrl,
+    hasNonLeetcodeCodingUrl,
     forceRefresh,
   } = ctx;
 
@@ -947,7 +949,11 @@ function buildStreamingResponse(ctx: StreamAnalyzeContext): NextResponse {
           ),
           leetcode: createIdlePillarState(
             effectiveLeetcodeUrl ? 'queued' : 'skipped',
-            effectiveLeetcodeUrl ? null : 'No LeetCode profile linked',
+            effectiveLeetcodeUrl
+              ? null
+              : hasNonLeetcodeCodingUrl
+                ? 'Non-LeetCode coding profile saved; automated stats support LeetCode'
+                : 'No LeetCode profile linked',
           ),
           linkedin: createIdlePillarState(
             effectiveLinkedinPath ? 'queued' : 'skipped',
@@ -1543,6 +1549,21 @@ export async function POST(request?: Request): Promise<NextResponse> {
       }
     }
 
+    const internalSecret = (
+      process.env.INTERNAL_SERVICE_SECRET ||
+      process.env.INTERNAL_SERVICE_KEY ||
+      ''
+    ).trim();
+    const isValidInternalSecret = Boolean(
+      internalSecret &&
+      token &&
+      (() => {
+        const providedBuf = Buffer.from(token);
+        const expectedBuf = Buffer.from(internalSecret);
+        return providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+      })(),
+    );
+
     if (user) {
       // Standard Supabase session validation: forbid arbitrary userId spoofing
       if (requestedUserId && requestedUserId !== user.id) {
@@ -1552,16 +1573,14 @@ export async function POST(request?: Request): Promise<NextResponse> {
         );
       }
       studentId = user.id;
-      // Secure service-to-service validation: strictly require configured secret
-      const internalSecret = (
-        process.env.INTERNAL_SERVICE_SECRET ||
-        process.env.INTERNAL_SERVICE_KEY ||
-        ''
-      ).trim();
-
-      if (internalSecret && token && token === internalSecret && requestedUserId) {
-        studentId = requestedUserId;
+    } else if (isValidInternalSecret) {
+      if (!requestedUserId) {
+        return NextResponse.json(
+          { error: 'Missing candidate userId for internal service request.', code: 'MISSING_USER_ID' },
+          { status: 400 }
+        );
       }
+      studentId = requestedUserId;
     }
 
     if (!studentId) {
@@ -1603,10 +1622,18 @@ export async function POST(request?: Request): Promise<NextResponse> {
         updatePayload.github_username = sanitizeUsername(bodyData.githubUsername) || null;
       }
       if (typeof bodyData.leetcodeUrl === 'string') {
-        updatePayload.leetcode_url = sanitizeUsername(bodyData.leetcodeUrl) || null;
+        const normalized = normalizeCodingProfileUrl(bodyData.leetcodeUrl);
+        if (normalized.error) {
+          throw new AnalysisError(normalized.error, 400, 'INVALID_CODING_URL');
+        }
+        updatePayload.leetcode_url = normalized.url;
       }
       if (typeof bodyData.codingProfileUrl === 'string') {
-        updatePayload.coding_profile_url = sanitizeUsername(bodyData.codingProfileUrl) || null;
+        const normalized = normalizeCodingProfileUrl(bodyData.codingProfileUrl);
+        if (normalized.error) {
+          throw new AnalysisError(normalized.error, 400, 'INVALID_CODING_URL');
+        }
+        updatePayload.coding_profile_url = normalized.url;
       }
       if (typeof bodyData.resumePath === 'string') {
         updatePayload.resume_pdf_path = bodyData.resumePath;
@@ -1635,12 +1662,19 @@ export async function POST(request?: Request): Promise<NextResponse> {
       : (profile.githubUsername ?? '');
     const effectiveGithubUsername = sanitizeUsername(rawGithub);
 
-    const rawLeetcode = typeof bodyData?.leetcodeUrl === 'string'
+    const rawCodingProfile = typeof bodyData?.leetcodeUrl === 'string'
       ? bodyData.leetcodeUrl
       : typeof bodyData?.codingProfileUrl === 'string'
         ? bodyData.codingProfileUrl
         : profile.leetcodeUrl || profile.codingProfileUrl || '';
-    const effectiveLeetcodeUrl = sanitizeUsername(rawLeetcode);
+    const trimmedCodingProfile = rawCodingProfile.trim();
+    const effectiveLeetcodeHandle = extractLeetCodeHandle(trimmedCodingProfile);
+    const effectiveLeetcodeUrl = effectiveLeetcodeHandle
+      ? (/^https?:\/\//i.test(trimmedCodingProfile)
+          ? trimmedCodingProfile
+          : `https://leetcode.com/u/${effectiveLeetcodeHandle}`)
+      : '';
+    const hasNonLeetcodeCodingUrl = Boolean(trimmedCodingProfile && !effectiveLeetcodeUrl);
 
     if (request && isStreamRequested(request, bodyData)) {
       return buildStreamingResponse({
@@ -1653,6 +1687,7 @@ export async function POST(request?: Request): Promise<NextResponse> {
         effectiveLinkedinPath,
         effectiveGithubUsername,
         effectiveLeetcodeUrl,
+        hasNonLeetcodeCodingUrl,
         forceRefresh,
       });
     }

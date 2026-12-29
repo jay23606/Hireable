@@ -2,29 +2,91 @@ import { NextResponse } from 'next/server';
 import { createServerSessionClient } from '@/lib/supabase-session-server';
 import { createAdminClient } from '@/lib/supabase-server';
 import { normalizeUserProfile, PROFILE_SELECT_COLUMNS } from '@/lib/profile-adapters';
-import { sanitizeUsername } from '@/lib/onboarding';
+import { normalizeCodingProfileUrl, sanitizeUsername } from '@/lib/onboarding';
 
 export const runtime = 'nodejs';
 
+const OPTIONAL_SCHEMA_COLUMNS = [
+  'leetcode_url',
+  'coding_profile_url',
+  'linkedin_text',
+  'linkedin_url',
+] as const;
+
+type OptionalSchemaColumn = (typeof OPTIONAL_SCHEMA_COLUMNS)[number];
+
+interface SanitizeResult {
+  payload: Record<string, unknown>;
+  validationError?: string;
+}
+
+interface DbErrorLike {
+  message?: string;
+  code?: string;
+}
+
+function getMissingOptionalColumn(
+  error: DbErrorLike,
+  payload: Record<string, unknown>,
+): OptionalSchemaColumn | null {
+  const message = error.message || '';
+  const isMissingColumnError =
+    error.code === 'PGRST204' ||
+    error.code === '42703' ||
+    /could not find the ['"]?\w+['"]? column/i.test(message) ||
+    /column ['"]?(?:\w+\.)?\w+['"]? (?:of relation .+? )?does not exist/i.test(message);
+
+  if (!isMissingColumnError) return null;
+
+  const matchedCol =
+    message.match(/could not find the ['"]?(\w+)['"]? column/i)?.[1] ??
+    message.match(/column ['"]?(?:\w+\.)?(\w+)['"]? (?:of relation .+? )?does not exist/i)?.[1];
+
+  if (matchedCol) {
+    const normalized = matchedCol.toLowerCase();
+    const match = OPTIONAL_SCHEMA_COLUMNS.find(
+      (col) => col === normalized && Object.prototype.hasOwnProperty.call(payload, col),
+    );
+    return match ?? null;
+  }
+
+  return null;
+}
+
+function countUserFields(payload: Record<string, unknown>, excludedKeys: ReadonlySet<string>): number {
+  return Object.keys(payload).filter((key) => !excludedKeys.has(key)).length;
+}
+
+const UPDATE_META_KEYS = new Set(['updated_at']);
+const UPSERT_META_KEYS = new Set(['id', 'email', 'role', 'created_at', 'updated_at']);
+
 /**
  * Strips unrecognized, undefined, and non-whitelisted fields before passing to Supabase
- * to prevent schema rejection errors.
+ * while failing visibly on invalid/empty required fields instead of silently dropping edits.
  */
-function sanitizeProfilePayload(body: Record<string, unknown>): Record<string, unknown> {
+function sanitizeProfilePayload(body: Record<string, unknown>): SanitizeResult {
   const payload: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
   };
 
-  if (typeof body.displayName === 'string' && body.displayName.trim()) {
-    payload.display_name = body.displayName.trim();
-  } else if (typeof body.display_name === 'string' && body.display_name.trim()) {
-    payload.display_name = body.display_name.trim();
+  if (typeof body.displayName === 'string') {
+    const trimmed = body.displayName.trim();
+    if (!trimmed) {
+      return { payload, validationError: 'Display name cannot be empty.' };
+    }
+    payload.display_name = trimmed;
+  } else if (typeof body.display_name === 'string') {
+    const trimmed = body.display_name.trim();
+    if (!trimmed) {
+      return { payload, validationError: 'Display name cannot be empty.' };
+    }
+    payload.display_name = trimmed;
   }
 
-  if (typeof body.targetRole === 'string' && body.targetRole.trim()) {
-    payload.target_role = body.targetRole.trim();
-  } else if (typeof body.target_role === 'string' && body.target_role.trim()) {
-    payload.target_role = body.target_role.trim();
+  if (typeof body.targetRole === 'string') {
+    payload.target_role = body.targetRole.trim() || null;
+  } else if (typeof body.target_role === 'string') {
+    payload.target_role = body.target_role.trim() || null;
   }
 
   if (typeof body.githubUsername === 'string') {
@@ -42,31 +104,31 @@ function sanitizeProfilePayload(body: Record<string, unknown>): Record<string, u
   }
 
   if (typeof body.leetcodeUrl === 'string') {
-    const raw = body.leetcodeUrl.trim();
-    if (!raw) {
-      payload.leetcode_url = null;
-    } else if (raw.startsWith('http://') || raw.startsWith('https://')) {
-      payload.leetcode_url = raw;
-    } else {
-      const handle = sanitizeUsername(raw);
-      payload.leetcode_url = handle ? `https://leetcode.com/u/${handle}` : null;
+    const normalized = normalizeCodingProfileUrl(body.leetcodeUrl);
+    if (normalized.error) {
+      return { payload, validationError: normalized.error };
     }
+    payload.leetcode_url = normalized.url;
   } else if (typeof body.leetcode_url === 'string') {
-    const raw = body.leetcode_url.trim();
-    if (!raw) {
-      payload.leetcode_url = null;
-    } else if (raw.startsWith('http://') || raw.startsWith('https://')) {
-      payload.leetcode_url = raw;
-    } else {
-      const handle = sanitizeUsername(raw);
-      payload.leetcode_url = handle ? `https://leetcode.com/u/${handle}` : null;
+    const normalized = normalizeCodingProfileUrl(body.leetcode_url);
+    if (normalized.error) {
+      return { payload, validationError: normalized.error };
     }
+    payload.leetcode_url = normalized.url;
   }
 
   if (typeof body.codingProfileUrl === 'string') {
-    payload.coding_profile_url = body.codingProfileUrl.trim() || null;
+    const normalized = normalizeCodingProfileUrl(body.codingProfileUrl);
+    if (normalized.error) {
+      return { payload, validationError: normalized.error };
+    }
+    payload.coding_profile_url = normalized.url;
   } else if (typeof body.coding_profile_url === 'string') {
-    payload.coding_profile_url = body.coding_profile_url.trim() || null;
+    const normalized = normalizeCodingProfileUrl(body.coding_profile_url);
+    if (normalized.error) {
+      return { payload, validationError: normalized.error };
+    }
+    payload.coding_profile_url = normalized.url;
   }
 
   if (typeof body.linkedinText === 'string') {
@@ -115,7 +177,7 @@ function sanitizeProfilePayload(body: Record<string, unknown>): Record<string, u
     payload.target_locations = body.target_locations;
   }
 
-  return payload;
+  return { payload };
 }
 
 export async function GET(): Promise<NextResponse> {
@@ -184,42 +246,47 @@ async function handleProfileUpdate(request: Request): Promise<NextResponse> {
     }
 
     const admin = createAdminClient();
-    const sanitizedPayload = sanitizeProfilePayload(body);
+    const { payload: sanitizedPayload, validationError } = sanitizeProfilePayload(body);
 
-    // Attempt update with full sanitized payload
-    let updateError: { message?: string; code?: string } | null = null;
-    const { error: initialError } = await admin
-      .from('profiles')
-      .update(sanitizedPayload)
-      .eq('id', studentId);
+    if (validationError) {
+      return NextResponse.json(
+        { error: validationError, code: 'VALIDATION_ERROR' },
+        { status: 400 },
+      );
+    }
 
-    if (initialError) {
-      updateError = initialError;
-      // If error is caused by missing leetcode_url / coding_profile_url / linkedin_text in unmigrated databases,
-      // strip them and retry core fields so the profile save succeeds seamlessly
-      const errStr = (initialError.message || '').toLowerCase();
-      if (
-        initialError.code === 'PGRST204' ||
-        errStr.includes('leetcode_url') ||
-        errStr.includes('coding_profile_url') ||
-        errStr.includes('linkedin_text') ||
-        errStr.includes('column')
-      ) {
-        const corePayload = { ...sanitizedPayload };
-        delete corePayload.leetcode_url;
-        delete corePayload.coding_profile_url;
-        delete corePayload.linkedin_text;
+    const droppedColumns: OptionalSchemaColumn[] = [];
+    let updatePayload: Record<string, unknown> = { ...sanitizedPayload };
+    let updateError: DbErrorLike | null = null;
 
-        const { error: retryError } = await admin
-          .from('profiles')
-          .update(corePayload)
-          .eq('id', studentId);
+    for (let attempt = 0; attempt <= OPTIONAL_SCHEMA_COLUMNS.length; attempt += 1) {
+      const { error } = await admin
+        .from('profiles')
+        .update(updatePayload)
+        .eq('id', studentId);
 
-        if (!retryError) {
-          updateError = null;
-        } else {
-          updateError = retryError;
-        }
+      if (!error) {
+        updateError = null;
+        break;
+      }
+
+      const missingColumn = getMissingOptionalColumn(error, updatePayload);
+      if (!missingColumn) {
+        updateError = error;
+        break;
+      }
+
+      const nextPayload = { ...updatePayload };
+      delete nextPayload[missingColumn];
+      updatePayload = nextPayload;
+      droppedColumns.push(missingColumn);
+
+      if (countUserFields(updatePayload, UPDATE_META_KEYS) === 0) {
+        updateError = {
+          code: error.code,
+          message: `Cannot save profile: database schema is missing column(s): ${droppedColumns.join(', ')}.`,
+        };
+        break;
       }
     }
 
@@ -247,7 +314,7 @@ async function handleProfileUpdate(request: Request): Promise<NextResponse> {
         fallbackEmail.split('@')[0] ||
         'Candidate';
 
-      const upsertPayload: Record<string, unknown> = {
+      let upsertPayload: Record<string, unknown> = {
         id: studentId,
         email: fallbackEmail,
         display_name: fallbackDisplayName,
@@ -258,28 +325,46 @@ async function handleProfileUpdate(request: Request): Promise<NextResponse> {
       };
 
       const profilesTable = admin.from('profiles') as unknown as {
-        upsert?: (payload: Record<string, unknown>, opts?: { onConflict: string }) => Promise<{ error: { message?: string; code?: string } | null }>;
+        upsert?: (payload: Record<string, unknown>, opts?: { onConflict: string }) => Promise<{ error: DbErrorLike | null }>;
       };
 
-      if (typeof profilesTable.upsert === 'function') {
-        const { error: upsertError } = await profilesTable.upsert(upsertPayload, { onConflict: 'id' });
+      const upsertDroppedColumns: OptionalSchemaColumn[] = [];
+      let upsertError: DbErrorLike | null = null;
 
-        if (upsertError) {
-          const errStr = (upsertError.message || '').toLowerCase();
-          if (
-            upsertError.code === 'PGRST204' ||
-            errStr.includes('leetcode_url') ||
-            errStr.includes('coding_profile_url') ||
-            errStr.includes('linkedin_text') ||
-            errStr.includes('column')
-          ) {
-            const coreUpsert = { ...upsertPayload };
-            delete coreUpsert.leetcode_url;
-            delete coreUpsert.coding_profile_url;
-            delete coreUpsert.linkedin_text;
-            await profilesTable.upsert(coreUpsert, { onConflict: 'id' });
+      if (typeof profilesTable.upsert === 'function') {
+        for (let attempt = 0; attempt <= OPTIONAL_SCHEMA_COLUMNS.length; attempt += 1) {
+          const { error } = await profilesTable.upsert(upsertPayload, { onConflict: 'id' });
+          if (!error) {
+            upsertError = null;
+            break;
+          }
+
+          const missingColumn = getMissingOptionalColumn(error, upsertPayload);
+          if (!missingColumn) {
+            upsertError = error;
+            break;
+          }
+
+          const nextUpsertPayload = { ...upsertPayload };
+          delete nextUpsertPayload[missingColumn];
+          upsertPayload = nextUpsertPayload;
+          upsertDroppedColumns.push(missingColumn);
+
+          if (countUserFields(upsertPayload, UPSERT_META_KEYS) === 0 && countUserFields(sanitizedPayload, UPDATE_META_KEYS) > 0) {
+            upsertError = {
+              code: error.code,
+              message: `Cannot create profile: database schema is missing column(s): ${upsertDroppedColumns.join(', ')}.`,
+            };
+            break;
           }
         }
+      }
+
+      if (upsertError) {
+        return NextResponse.json(
+          { error: upsertError.message || 'Failed to create profile record in database.' },
+          { status: 500 },
+        );
       }
 
       const { data: createdProfile } = await admin
@@ -288,10 +373,34 @@ async function handleProfileUpdate(request: Request): Promise<NextResponse> {
         .eq('id', studentId)
         .maybeSingle();
 
+      if (upsertDroppedColumns.length > 0) {
+        const warning = `Saved core profile, but could not save ${upsertDroppedColumns.join(', ')} because the database schema is missing those column(s).`;
+        return NextResponse.json({
+          success: true,
+          partial: true,
+          droppedFields: upsertDroppedColumns,
+          warnings: [warning],
+          message: warning,
+          profile: normalizeUserProfile(createdProfile ?? upsertPayload),
+        });
+      }
+
       return NextResponse.json({
         success: true,
         message: 'Profile created successfully.',
         profile: normalizeUserProfile(createdProfile ?? upsertPayload),
+      });
+    }
+
+    if (droppedColumns.length > 0) {
+      const warning = `Saved other changes, but could not save ${droppedColumns.join(', ')} because the database schema is missing those column(s).`;
+      return NextResponse.json({
+        success: true,
+        partial: true,
+        droppedFields: droppedColumns,
+        warnings: [warning],
+        message: warning,
+        profile: normalizeUserProfile(updatedProfile),
       });
     }
 

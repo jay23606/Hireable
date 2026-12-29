@@ -80,6 +80,82 @@ export function normalizeGithubUsername(value: string): string {
   return sanitizeUsername(value);
 }
 
+const LEETCODE_URL_PATTERN = /^(?:https?:\/\/)?(?:www\.)?leetcode\.(?:com|cn)\/(?:u\/)?([a-zA-Z0-9_\-.]+)$/i;
+const BARE_HANDLE_PATTERN = /^@?([a-zA-Z0-9_\-.]+)$/;
+const DOMAIN_WITH_PATH_PATTERN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S+$/i;
+
+export interface CodingProfileUrlResult {
+  url: string | null;
+  error: string | null;
+}
+
+/**
+ * Extracts a LeetCode username only from LeetCode URLs or bare handles.
+ * Returns '' for non-LeetCode URLs (e.g. Codeforces, portfolio sites).
+ */
+export function extractLeetCodeHandle(value: string | null | undefined): string {
+  if (!value) return '';
+  const cleaned = value.trim().split(/[?#]/, 1)[0].replace(/\/+$/, '');
+  if (!cleaned) return '';
+
+  const lcMatch = cleaned.match(LEETCODE_URL_PATTERN);
+  if (lcMatch && lcMatch[1]) {
+    return lcMatch[1];
+  }
+
+  const bareMatch = cleaned.match(BARE_HANDLE_PATTERN);
+  if (bareMatch && bareMatch[1]) {
+    return bareMatch[1];
+  }
+
+  return '';
+}
+
+/**
+ * Normalizes coding profile inputs while preserving non-LeetCode http(s) URLs intact.
+ * Bare handles are expanded to LeetCode profile URLs.
+ */
+export function normalizeCodingProfileUrl(value: string | null | undefined): CodingProfileUrlResult {
+  if (!value) return { url: null, error: null };
+  const raw = value.trim();
+  if (!raw) return { url: null, error: null };
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+        return { url: null, error: 'Enter a valid http(s) URL or LeetCode username.' };
+      }
+      return { url: raw, error: null };
+    } catch {
+      return { url: null, error: 'Enter a valid http(s) URL or LeetCode username.' };
+    }
+  }
+
+  if (DOMAIN_WITH_PATH_PATTERN.test(raw)) {
+    const withScheme = `https://${raw}`;
+    try {
+      const parsed = new URL(withScheme);
+      if (parsed.hostname) {
+        return { url: withScheme, error: null };
+      }
+    } catch {
+      return { url: null, error: 'Enter a valid http(s) URL or LeetCode username.' };
+    }
+  }
+
+  if (raw.includes(':') || raw.includes('/')) {
+    return { url: null, error: 'Enter a valid http(s) URL or LeetCode username.' };
+  }
+
+  const bareMatch = raw.match(BARE_HANDLE_PATTERN);
+  if (bareMatch && bareMatch[1]) {
+    return { url: `https://leetcode.com/u/${bareMatch[1]}`, error: null };
+  }
+
+  return { url: null, error: 'Enter a valid http(s) URL or LeetCode username.' };
+}
+
 export const normalizeUsername = sanitizeUsername;
 export const sanitizeGithubUsername = sanitizeUsername;
 export const sanitizeLeetcodeUsername = sanitizeUsername;
