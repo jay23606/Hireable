@@ -24,14 +24,44 @@ function persistLocal(applications: JobApplication[]): void {
   saveToStorage('applications', applications);
 }
 
-function statusAppliedAt(status: ApplicationStatus, date: string): string | null {
-  return status === 'saved' ? null : `${date}T00:00:00.000Z`;
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function toIsoTimestamptz(value: string, label: string): string {
+  const trimmed = value.trim();
+  const dateOnlyMatch = trimmed.match(DATE_ONLY_PATTERN);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      Number.isNaN(parsed.getTime()) ||
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day
+    ) {
+      throw new Error(`Invalid ${label}.`);
+    }
+    return `${trimmed}T00:00:00.000Z`;
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  return parsed.toISOString();
 }
 
-function formatFollowUpDate(date?: string): string | null {
-  if (!date) return null;
-  if (date.includes('T')) return date;
-  return `${date}T00:00:00.000Z`;
+export function statusAppliedAt(status: ApplicationStatus, date: string): string | null {
+  if (status === 'saved') return null;
+  const trimmed = date.trim();
+  if (!trimmed) return new Date().toISOString();
+  return toIsoTimestamptz(trimmed, 'application date');
+}
+
+export function formatFollowUpDate(date?: string): string | null {
+  if (!date || !date.trim()) return null;
+  return toIsoTimestamptz(date, 'follow-up date');
 }
 
 export const useApplicationStore = create<ApplicationState>((set, get) => ({
