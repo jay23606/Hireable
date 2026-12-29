@@ -324,6 +324,14 @@ export interface LiveKitSessionResponse {
   interviewId: string;
 }
 
+export type RoundFormat = 'auto' | 'viva_only' | 'coding_only' | 'viva_then_coding';
+
+export interface InterviewQuestionCounts {
+  technical?: number;
+  project?: number;
+  hr?: number;
+}
+
 export interface LiveKitSessionRequest {
   studentId?: string;
   targetRole: string;
@@ -335,10 +343,14 @@ export interface LiveKitSessionRequest {
   experienceLevel?: string;
   companyType?: string;
   targetCompany?: string;
+  jobDescription?: string;
   customInstructions?: string;
   focusAreas?: string[];
   mode?: 'voice' | 'text';
   provider?: 'cloud_api' | 'ollama_local';
+  roundFormat?: RoundFormat;
+  includeCoding?: boolean;
+  questionCounts?: InterviewQuestionCounts;
 }
 
 export interface LiveKitGreetingPayload {

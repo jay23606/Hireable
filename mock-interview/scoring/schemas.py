@@ -25,6 +25,8 @@ class InterviewContext(BaseModel):
     projects: list[str] = Field(default_factory=list)
     experience: list[str] = Field(default_factory=list)
     education: list[str] = Field(default_factory=list)
+    target_company: str = ""
+    job_description: str = ""
 
 
 class SessionConfig(BaseModel):
@@ -42,6 +44,8 @@ class SessionConfig(BaseModel):
     focus_topics: list[str] = Field(default_factory=list, max_length=8)
     experience_level: str = "entry_level"
     question_source: Literal["curated_bank", "template", "custom"] = "curated_bank"
+    round_format: Literal["auto", "viva_only", "coding_only", "viva_then_coding"] = "auto"
+    include_coding: bool | None = None
 
     @property
     def effective_max_minutes(self) -> int:

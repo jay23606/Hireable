@@ -507,6 +507,82 @@ _STOPWORDS = frozenset(
 )
 
 
+_NO_CODING_JD_PATTERN = re.compile(
+    r"\b(?:no\s+(?:live\s+|technical\s+)?coding|non[- ]coding|viva[- ]only|"
+    r"without\s+coding|no\s+dsa|no\s+leetcode|case\s+study\s+only)\b",
+    re.IGNORECASE,
+)
+_VIVA_JD_PATTERN = re.compile(
+    r"\b(?:viva|oral\s+interview|system\s+design|architectur(?:e|al)\s+(?:round|interview|discussion)|"
+    r"technical\s+discussion|phone\s+screen)\b",
+    re.IGNORECASE,
+)
+_CODING_STATED_JD_PATTERN = re.compile(
+    r"\b(?:coding\s+(?:round|test|assessment|challenge|interview|only)|direct\s+coding|"
+    r"live\s+coding|pair\s+programming|dsa\s+(?:round|test|interview)|"
+    r"leetcode|hackerrank|coderpad|algorithm(?:ic)?\s+round|take[- ]home\s+coding)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_jd_round_signal(job_description: str | None) -> str:
+    """Detect stated interview round requirements from a job description."""
+    text = (job_description or "").strip()
+    if not text:
+        return "none"
+    if _NO_CODING_JD_PATTERN.search(text):
+        return "no_coding"
+    has_coding = bool(_CODING_STATED_JD_PATTERN.search(text))
+    has_viva = bool(_VIVA_JD_PATTERN.search(text))
+    if has_coding and has_viva:
+        return "viva_then_coding"
+    if has_coding:
+        return "coding_stated"
+    return "none"
+
+
+def resolve_round_format(context: InterviewContext, config: SessionConfig) -> str:
+    """Resolve effective round format from explicit override, JD signal, or role."""
+    if config.include_coding is False or config.round_format == "viva_only":
+        return "viva_only"
+    if config.round_format in {"coding_only", "viva_then_coding"}:
+        return config.round_format
+    if config.include_coding is True:
+        return "viva_then_coding"
+    signal = detect_jd_round_signal(context.job_description)
+    if signal == "no_coding":
+        return "viva_only"
+    if signal == "coding_stated":
+        return "coding_only"
+    if signal == "viva_then_coding":
+        return "viva_then_coding"
+    if not is_engineering_role(context, config):
+        return "viva_only"
+    return "auto"
+
+
+def should_prompt_coding_round(context: InterviewContext, config: SessionConfig) -> bool:
+    """Return True only when coding is explicitly enabled or unresolved for an engineering role."""
+    resolved = resolve_round_format(context, config)
+    if resolved == "viva_only":
+        return False
+    if resolved in {"coding_only", "viva_then_coding"}:
+        return True
+    return is_engineering_role(context, config)
+
+
+def build_coding_round_instruction(context: InterviewContext, config: SessionConfig) -> str:
+    """Build honest closing/round guidance aligned with resolved round format."""
+    resolved = resolve_round_format(context, config)
+    if resolved == "viva_only":
+        return "- Do not require or prompt for a coding IDE round. Evaluate domain reasoning, clarity, and practical judgment.\n"
+    if resolved in {"coding_only", "viva_then_coding"}:
+        return "- Prompt the user to write actual code in the Monaco IDE for the coding round, and parse the execution results to grade their algorithmic efficiency.\n"
+    if is_engineering_role(context, config):
+        return "- Do not assume a mandatory two-round company process. If the candidate wants coding practice after the viva, they may optionally open the Monaco IDE to evaluate their algorithmic efficiency.\n"
+    return "- Evaluate practical judgment, accuracy, and domain reasoning relevant to the role.\n"
+
+
 def _effective_role(context: InterviewContext, config: SessionConfig) -> str:
     return (context.target_role.strip() or config.role_category.strip()).lower()
 
@@ -719,15 +795,17 @@ def build_agent_system_prompt(context: InterviewContext, config: SessionConfig) 
     focus_topics = ", ".join(config.focus_topics) if config.focus_topics else default_topics
     difficulty_instructions = build_difficulty_instructions(context, config)
     session_label = "technical and behavioral" if is_eng else "role-specific and behavioral"
-    closing_instruction = (
-        "- Prompt the user to write actual code in the Monaco IDE for Round 2, and parse the execution results to grade their algorithmic efficiency.\n"
-        if is_eng
-        else "- Evaluate practical judgment, accuracy, and domain reasoning relevant to the role.\n"
+    closing_instruction = build_coding_round_instruction(context, config)
+    company_note = (
+        f"Target company context (role reference only; do not claim unverified company-specific interview steps): {context.target_company}\n"
+        if context.target_company.strip()
+        else ""
     )
 
     return (
         f"You are an experienced, empathetic, and professional mock interviewer conducting a {config.target_duration_minutes}-minute "
         f"{session_label} session for the {role_label} position.\n\n"
+        f"{company_note}"
         f"Configured difficulty: {config.difficulty.upper()}\n"
         f"Candidate experience level: {config.experience_level}\n"
         f"Required focus topics: {focus_topics}\n\n"

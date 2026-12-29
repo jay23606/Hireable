@@ -56,9 +56,11 @@ from agent.livekit_events import (
 )
 from agent.providers import GroqLLM, OllamaLLM, ResilientLLM
 from agent.session import (
+    build_coding_round_instruction,
     build_difficulty_instructions,
     build_question_plan,
     is_engineering_role,
+    resolve_round_format,
 )
 from scoring.result_store import (
     SupabaseInterviewSessionStore,
@@ -599,9 +601,17 @@ async def entrypoint(ctx: JobContext) -> None:
     user_answered_since_last_question = False
 
     # Broadcast initial greeting event to room
+    resolved_format = resolve_round_format(context, session_config)
+    is_eng = is_engineering_role(context, session_config)
+    if resolved_format == "coding_only":
+        session_kind_label = "coding-focused interview"
+    elif is_eng:
+        session_kind_label = "technical viva"
+    else:
+        session_kind_label = "role-specific viva"
     welcome_msg = (
-        f"Welcome to your mock interview for {context.target_role or 'Software Engineer'}. "
-        f"This technical viva is configured for about {session_config.target_duration_minutes} minutes."
+        f"Welcome to your mock interview for {context.target_role or 'your target role'}. "
+        f"This {session_kind_label} is configured for about {session_config.target_duration_minutes} minutes."
     )
     with suppress(Exception):
         asyncio.create_task(
@@ -848,6 +858,63 @@ def _duration_from_metadata(metadata: Mapping[str, object]) -> int:
     return 15
 
 
+def _clamp_int(raw_value: object, *, default: int, min_value: int, max_value: int) -> int:
+    if isinstance(raw_value, bool):
+        return default
+    if isinstance(raw_value, int):
+        parsed = raw_value
+    elif isinstance(raw_value, str) and raw_value.strip().isdigit():
+        parsed = int(raw_value.strip())
+    else:
+        return default
+    return max(min_value, min(max_value, parsed))
+
+
+def _question_counts_from_metadata(
+    metadata: Mapping[str, object],
+    config: Mapping[str, object],
+    duration_minutes: int,
+) -> tuple[int, int, int]:
+    nested_counts = config.get("questionCounts") if isinstance(config.get("questionCounts"), Mapping) else {}
+    if not nested_counts and isinstance(metadata.get("questionCounts"), Mapping):
+        nested_counts = metadata.get("questionCounts")  # type: ignore[assignment]
+    counts_map = nested_counts if isinstance(nested_counts, Mapping) else {}
+
+    default_technical, default_project, default_hr = (6, 2, 1) if duration_minutes >= 20 else (4, 1, 1)
+
+    technical = _clamp_int(
+        counts_map.get("technical")
+        or config.get("technicalQuestionCount")
+        or config.get("technical_question_count")
+        or metadata.get("technicalQuestionCount")
+        or metadata.get("technical_question_count"),
+        default=default_technical,
+        min_value=1,
+        max_value=12,
+    )
+    project = _clamp_int(
+        counts_map.get("project")
+        or config.get("projectDeepDiveCount")
+        or config.get("project_deep_dive_count")
+        or metadata.get("projectDeepDiveCount")
+        or metadata.get("project_deep_dive_count"),
+        default=default_project,
+        min_value=1,
+        max_value=3,
+    )
+    hr = _clamp_int(
+        counts_map.get("hr")
+        or config.get("hrQuestionCount")
+        or config.get("hr_question_count")
+        or metadata.get("hrQuestionCount")
+        or metadata.get("hr_question_count"),
+        default=default_hr,
+        min_value=1,
+        max_value=3,
+    )
+    return technical, project, hr
+
+
 def _session_config_from_metadata(
     metadata: Mapping[str, object],
     context: InterviewContext,
@@ -881,15 +948,49 @@ def _session_config_from_metadata(
         or "entry_level"
     )[:40]
 
+    raw_round_format = str(
+        config.get("roundFormat")
+        or config.get("round_format")
+        or config.get("roundMode")
+        or config.get("round_mode")
+        or metadata.get("roundFormat")
+        or metadata.get("round_format")
+        or metadata.get("roundMode")
+        or metadata.get("round_mode")
+        or "auto"
+    ).strip().lower()
+    no_coding_flag = config.get("noCoding") if "noCoding" in config else metadata.get("noCoding")
+    if no_coding_flag is None:
+        no_coding_flag = config.get("no_coding") if "no_coding" in config else metadata.get("no_coding")
+
+    raw_include_coding = config.get("includeCoding") if "includeCoding" in config else metadata.get("includeCoding")
+    if raw_include_coding is None:
+        raw_include_coding = config.get("include_coding") if "include_coding" in config else metadata.get("include_coding")
+
+    round_format: str = raw_round_format if raw_round_format in {"auto", "viva_only", "coding_only", "viva_then_coding"} else "auto"
+    include_coding: bool | None = raw_include_coding if isinstance(raw_include_coding, bool) else None
+    if no_coding_flag is True:
+        round_format = "viva_only"
+        include_coding = False
+    elif round_format == "viva_only":
+        include_coding = False
+    elif round_format in {"coding_only", "viva_then_coding"} and include_coding is None:
+        include_coding = True
+
+    duration_minutes = _duration_from_metadata(metadata)
+    technical_count, project_count, hr_count = _question_counts_from_metadata(metadata, config, duration_minutes)
+
     return SessionConfig(
-        target_duration_minutes=_duration_from_metadata(metadata),
-        technical_question_count=6,
-        project_deep_dive_count=2,
-        hr_question_count=1,
+        target_duration_minutes=duration_minutes,
+        technical_question_count=technical_count,
+        project_deep_dive_count=project_count,
+        hr_question_count=hr_count,
         role_category=context.target_role or "backend",
         difficulty=difficulty,
         focus_topics=focus_topics,
         experience_level=experience_level,
+        round_format=round_format,  # type: ignore[arg-type]
+        include_coding=include_coding,
     )
 
 
@@ -955,15 +1056,17 @@ def _interview_instructions(context: InterviewContext, config: SessionConfig) ->
     focus_topics = ", ".join(config.focus_topics) if config.focus_topics else default_topics
     difficulty_instructions = build_difficulty_instructions(context, config)
     session_label = "technical and behavioral" if is_eng else "role-specific and behavioral"
-    closing_instruction = (
-        "- Prompt the user to write actual code in the Monaco IDE for Round 2, and parse the execution results to grade their algorithmic efficiency.\n"
-        if is_eng
-        else "- Evaluate practical judgment, accuracy, and domain reasoning relevant to the role.\n"
+    closing_instruction = build_coding_round_instruction(context, config)
+    company_note = (
+        f"Target company context (role reference only; do not claim unverified company-specific interview steps): {context.target_company}\n"
+        if context.target_company.strip()
+        else ""
     )
 
     return (
         f"You are an experienced, empathetic, and professional mock interviewer conducting a {config.target_duration_minutes}-minute "
         f"{session_label} session for the {role_label} position.\n\n"
+        f"{company_note}"
         f"Configured difficulty: {config.difficulty.upper()}\n"
         f"Candidate experience level: {config.experience_level}\n"
         f"Required focus topics: {focus_topics}\n\n"

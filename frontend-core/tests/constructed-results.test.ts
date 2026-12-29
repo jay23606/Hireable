@@ -124,7 +124,7 @@ describe('results lesson integration', () => {
     mocks.live.currentInterview = { interviewId: 'intv_private', results: report };
     mocks.maybeSingle.mockResolvedValue({ data: { result: report } });
     render(React.createElement(ResultsPage, { params: { id: 'intv_private' } }));
-    await screen.findByText('Round 1 Viva Complete');
+    await screen.findByText('Interview Complete');
     expect(screen.queryByText('Explain it twice')).toBeNull();
   });
 });

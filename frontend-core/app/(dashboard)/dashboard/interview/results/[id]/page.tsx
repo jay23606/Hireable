@@ -47,6 +47,7 @@ import { format } from 'date-fns';
 import type { LiveKitResultsPayload } from '@/types';
 import { normalizeInterviewResult } from '@/lib/interview-result-adapter';
 import { normalizeInterviewTranscript } from '@/lib/interview-history';
+import { shouldShowCodingFollowUp } from '@/lib/interview-config';
 import { InterviewAuditPlayer } from '@/components/interview/interview-audit-player';
 import ResultsPracticeCard from '@/components/constructed/ResultsPracticeCard';
 import { selectPracticeTopic } from '@/lib/constructed/practice-topic';
@@ -62,6 +63,8 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
   const [liveKitLoading, setLiveKitLoading] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [codeHistory, setCodeHistory] = useState<string | null>(null);
+  const [sessionTargetRole, setSessionTargetRole] = useState<string>('');
+  const [sessionConfig, setSessionConfig] = useState<Record<string, unknown> | null>(null);
 
   const isLiveKitId = id.startsWith('intv_') || id.startsWith('coding_');
   const session = getSession(id);
@@ -115,11 +118,17 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
       try {
         const { data } = await supabase
           .from('interview_sessions')
-          .select('result, target_role, completed_at, audio_url, transcript, code_history')
+          .select('result, target_role, completed_at, audio_url, transcript, code_history, config')
           .eq('id', id)
           .maybeSingle();
 
         if (data) {
+          if (typeof data.target_role === 'string' && data.target_role.trim()) {
+            setSessionTargetRole(data.target_role);
+          }
+          if (data.config && typeof data.config === 'object' && !Array.isArray(data.config)) {
+            setSessionConfig(data.config as Record<string, unknown>);
+          }
           if (data.audio_url) {
             setAudioUrl(data.audio_url);
           }
@@ -191,6 +200,8 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
         loading={liveKitLoading}
         audioUrl={audioUrl}
         codeHistory={codeHistory}
+        targetRole={sessionTargetRole || liveKitStore.currentInterview?.targetRole || ''}
+        sessionConfig={sessionConfig}
       />
     );
   }
@@ -475,12 +486,16 @@ function LiveKitResultsView({
   loading,
   audioUrl,
   codeHistory,
+  targetRole,
+  sessionConfig,
 }: {
   id: string;
   results: LiveKitResultsPayload | null;
   loading: boolean;
   audioUrl?: string | null;
   codeHistory?: string | null;
+  targetRole?: string;
+  sessionConfig?: Record<string, unknown> | null;
 }) {
   const router = useRouter();
   const [round2Completed, setRound2Completed] = useState(false);
@@ -542,9 +557,17 @@ function LiveKitResultsView({
     );
   }
 
-  const effectiveCodingScore = round2Score ?? 85;
-  const compositeScore = Math.round(results.finalScore * 0.5 + effectiveCodingScore * 0.5);
-  const evaluatedChallengesCount = Object.keys(round2Evaluations || {}).length || 4;
+  const roundPolicy = shouldShowCodingFollowUp({
+    targetRole: targetRole || '',
+    config: sessionConfig,
+  });
+  const hasCodeSnapshot = Boolean(codeHistory && codeHistory.trim());
+  const showCodingSynthesis = round2Completed && !roundPolicy.isVivaOnly && roundPolicy.mode !== 'uncertain';
+  const hasRound2Score = typeof round2Score === 'number' && Number.isFinite(round2Score);
+  const compositeScore = hasRound2Score
+    ? Math.round(results.finalScore * 0.5 + round2Score * 0.5)
+    : results.finalScore;
+  const evaluatedChallengesCount = Object.keys(round2Evaluations || {}).length;
 
   const radarData = results.categoryScores.map((cs) => ({
     topic: cs.category,
@@ -558,6 +581,19 @@ function LiveKitResultsView({
     Benchmark: cs.benchmark,
   }));
 
+  const headingText = roundPolicy.isCodingOnly
+    ? 'Coding Assessment Complete'
+    : showCodingSynthesis
+    ? 'Comprehensive Assessment Complete'
+    : roundPolicy.mode === 'viva_then_coding'
+    ? 'Round 1 Viva Complete'
+    : 'Interview Complete';
+  const subtitleText = showCodingSynthesis
+    ? 'Multi-round evaluation (Oral Viva + Practical Coding Assessment)'
+    : roundPolicy.isVivaOnly
+    ? `Viva-only session (no coding round) · Interview ID: ${id}`
+    : `Live AI interview · Interview ID: ${id}`;
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       {/* Header */}
@@ -565,20 +601,14 @@ function LiveKitResultsView({
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-5 w-5 text-red-400" />
-            <h1 className="text-2xl font-bold text-stone-100">
-              {round2Completed ? 'Comprehensive Placement Assessment Complete' : 'Round 1 Viva Complete'}
-            </h1>
+            <h1 className="text-2xl font-bold text-stone-100">{headingText}</h1>
           </div>
-          <p className="font-mono text-xs text-stone-400">
-            {round2Completed
-              ? 'Multi-round placement evaluation (Oral Viva + Practical Coding Assessment)'
-              : `Live AI interview &middot; Interview ID: ${id}`}
-          </p>
+          <p className="font-mono text-xs text-stone-400">{subtitleText}</p>
         </div>
       </div>
 
-      {/* Multi-Round Total Overview Banner OR Round 2 Call-to-action */}
-      {round2Completed ? (
+      {/* Multi-Round Total Overview Banner OR Round-Appropriate Coding CTA */}
+      {showCodingSynthesis ? (
         <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
           <CardContent className="p-6 md:p-8 space-y-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 border-b border-stone-800/80 pb-5">
@@ -588,19 +618,21 @@ function LiveKitResultsView({
                     TOTAL INTERVIEW COMPLETED
                   </Badge>
                   <span className="font-mono text-xs text-orange-400 font-semibold flex items-center gap-1">
-                    <Sparkles className="h-3.5 w-3.5" /> Full Multi-Round Synthesis
+                    <Sparkles className="h-3.5 w-3.5" /> Multi-Round Summary
                   </span>
                 </div>
                 <h2 className="text-xl md:text-2xl font-bold text-stone-100">
-                  Overall Placement Readiness &amp; Performance Review
+                  Overall Readiness &amp; Performance Review
                 </h2>
                 <p className="text-xs text-stone-300 max-w-xl leading-relaxed">
-                  Synthesized assessment combining your Round 1 Technical &amp; Architectural Viva (oral communication, engineering fundamentals, system design) and Round 2 Practical Coding Assessment (Monaco IDE problem solving, test case pass rate, and algorithmic complexity).
+                  Combined summary of your oral viva and coding IDE submission (where scores were recorded).
                 </p>
               </div>
 
               <div className="flex flex-col items-center justify-center rounded-2xl border border-stone-800 bg-stone-950/80 p-4 min-w-[170px] shrink-0 text-center shadow-md shadow-black/40">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-orange-400 font-bold">Total Composite Score</span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-orange-400 font-bold">
+                  {hasRound2Score ? 'Composite Score' : 'Viva Score'}
+                </span>
                 <span className="text-3xl font-extrabold text-stone-100 mt-1 font-mono">{compositeScore} / 100</span>
                 <Badge variant="outline" className="border-stone-700 bg-stone-900 text-[10px] font-mono text-stone-300 mt-1.5">
                   {compositeScore >= 80 ? 'Strong Hire • High Readiness' : compositeScore >= 65 ? 'Hire • Solid Foundations' : 'Practice Recommended'}
@@ -617,8 +649,8 @@ function LiveKitResultsView({
                       <Radio className="h-4 w-4" />
                     </div>
                     <div>
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-stone-200">Round 1: Technical Viva</h3>
-                      <p className="text-[11px] text-stone-400">Oral theory &amp; systems architecture</p>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-stone-200">Viva Session</h3>
+                      <p className="text-[11px] text-stone-400">Oral theory &amp; problem solving</p>
                     </div>
                   </div>
                   <span className="font-mono text-lg font-bold text-orange-400">{results.finalScore}/100</span>
@@ -636,15 +668,21 @@ function LiveKitResultsView({
                       <Code2 className="h-4 w-4" />
                     </div>
                     <div>
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-stone-200">Round 2: Coding IDE</h3>
-                      <p className="text-[11px] text-stone-400">Live implementation &amp; algorithmic tests</p>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-stone-200">Coding IDE</h3>
+                      <p className="text-[11px] text-stone-400">Live implementation &amp; tests</p>
                     </div>
                   </div>
-                  <span className="font-mono text-lg font-bold text-orange-400">{effectiveCodingScore}/100</span>
+                  <span className="font-mono text-lg font-bold text-orange-400">
+                    {hasRound2Score ? `${round2Score}/100` : 'N/A'}
+                  </span>
                 </div>
                 <div className="rounded-lg bg-stone-900/60 p-2.5 text-xs text-stone-300 flex items-center justify-between">
-                  <span>{evaluatedChallengesCount} challenges solved &amp; evaluated</span>
-                  <Link href="/dashboard/interview/coding">
+                  <span>
+                    {evaluatedChallengesCount > 0
+                      ? `${evaluatedChallengesCount} challenge${evaluatedChallengesCount === 1 ? '' : 's'} evaluated`
+                      : 'No saved coding score found'}
+                  </span>
+                  <Link href="/dashboard/interview/coding?direct=1">
                     <Button variant="ghost" size="sm" className="h-6 text-[11px] text-stone-300 hover:text-white px-2">
                       Review in IDE <ArrowRight className="ml-1 h-3 w-3" />
                     </Button>
@@ -654,8 +692,7 @@ function LiveKitResultsView({
             </div>
           </CardContent>
         </Card>
-      ) : (
-        /* Round 2 Coding Challenge Unlocked Banner */
+      ) : roundPolicy.showCodingPrompt ? (
         <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
           <CardContent className="p-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
@@ -665,25 +702,43 @@ function LiveKitResultsView({
                     ROUND 1 COMPLETED
                   </Badge>
                   <span className="font-mono text-xs text-orange-400 font-semibold flex items-center gap-1">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Round 2 IDE Unlocked
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Coding IDE Ready
                   </span>
                 </div>
                 <h2 className="text-xl font-bold text-stone-100">
-                  Proceed to Round 2: Live Coding Challenge &amp; IDE Evaluation
+                  Continue to the Live Coding Challenge &amp; IDE Evaluation
                 </h2>
                 <p className="text-xs text-stone-300 max-w-xl leading-relaxed">
-                  Test your practical implementation skills in the interactive Monaco IDE. Write code, execute live test cases, and receive real-time AI code review with algorithmic complexity benchmarks.
+                  You selected a Viva + Coding session. Open the interactive Monaco IDE to run test cases and receive code complexity feedback.
                 </p>
               </div>
-              <Link href="/dashboard/interview/coding">
+              <Link href="/dashboard/interview/coding?direct=1">
                 <Button className="bg-[#D93829] hover:bg-[#C22F21] text-white font-bold text-xs px-6 py-3 rounded-xl shadow-md shadow-black/40 flex items-center gap-2 shrink-0">
-                  <Code2 className="h-4 w-4" /> Start Round 2 Coding IDE <ArrowRight className="h-4 w-4" />
+                  <Code2 className="h-4 w-4" /> Open Coding IDE <ArrowRight className="h-4 w-4" />
                 </Button>
               </Link>
             </div>
           </CardContent>
         </Card>
-      )}
+      ) : roundPolicy.mode === 'uncertain' ? (
+        <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
+          <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-100">
+                Optional next step
+              </h2>
+              <p className="text-xs text-stone-400 max-w-xl">
+                No coding round was specified for this session. Start another viva or open the coding IDE only if your target role asks for live coding.
+              </p>
+            </div>
+            <Link href="/dashboard/interview/coding?direct=1">
+              <Button variant="outline" className="border-stone-700 bg-stone-950 text-xs text-stone-200 hover:bg-stone-800 shrink-0">
+                <Code2 className="mr-1.5 h-3.5 w-3.5" /> Optional Coding IDE
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Overall Score */}
       <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
@@ -831,26 +886,32 @@ function LiveKitResultsView({
         </Card>
       )}
 
-      <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <Code2 className="h-4 w-4 text-red-400" />
-            <CardTitle className="text-sm font-semibold text-stone-200">Completed code snapshot</CardTitle>
-          </div>
-          <CardDescription className="text-xs text-stone-400">The final Round 2 submission retained with this interview.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {codeHistory ? (
-            <pre className="max-h-[32rem] overflow-auto rounded-xl border border-stone-800 bg-stone-950 p-4 text-xs leading-relaxed text-stone-300">
-              <code>{codeHistory}</code>
-            </pre>
-          ) : (
-            <p className="rounded-xl border border-dashed border-stone-800 px-4 py-8 text-center text-xs text-stone-400">
-              No Round 2 code snapshot was saved for this session.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      {(hasCodeSnapshot || roundPolicy.showCodeSnapshot) && (
+        <Card className="rounded-2xl border border-stone-800 bg-stone-900 shadow-md shadow-black/40">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Code2 className="h-4 w-4 text-red-400" />
+              <CardTitle className="text-sm font-semibold text-stone-200">Completed code snapshot</CardTitle>
+            </div>
+            <CardDescription className="text-xs text-stone-400">
+              {roundPolicy.isCodingOnly
+                ? 'The coding submission saved with this session.'
+                : 'The coding submission retained with this session.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {hasCodeSnapshot ? (
+              <pre className="max-h-[32rem] overflow-auto rounded-xl border border-stone-800 bg-stone-950 p-4 text-xs leading-relaxed text-stone-300">
+                <code>{codeHistory}</code>
+              </pre>
+            ) : (
+              <p className="rounded-xl border border-dashed border-stone-800 px-4 py-8 text-center text-xs text-stone-400">
+                No code snapshot was saved for this coding round.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Replayable Timestamped Transcript & Audio Player for Auditing */}
       <InterviewAuditPlayer
@@ -873,16 +934,25 @@ function LiveKitResultsView({
               View history
             </Button>
           </Link>
-          <Link href="/dashboard/interview/coding">
-            <Button className="rounded-lg bg-[#D93829] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#C22F21]">
-              <Code2 className="mr-1.5 h-4 w-4" />
-              Proceed to Round 2 IDE
-            </Button>
-          </Link>
+          {roundPolicy.showCodingPrompt && (
+            <Link href="/dashboard/interview/coding?direct=1">
+              <Button className="rounded-lg bg-[#D93829] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#C22F21]">
+                <Code2 className="mr-1.5 h-4 w-4" />
+                Open Coding IDE
+              </Button>
+            </Link>
+          )}
           <Link href="/dashboard/interview">
-            <Button variant="outline" className="rounded-lg border-stone-800 bg-stone-900 text-xs text-stone-200 hover:bg-stone-800">
+            <Button
+              variant={roundPolicy.showCodingPrompt ? 'outline' : 'default'}
+              className={
+                roundPolicy.showCodingPrompt
+                  ? 'rounded-lg border-stone-800 bg-stone-900 text-xs text-stone-200 hover:bg-stone-800'
+                  : 'rounded-lg bg-[#D93829] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#C22F21]'
+              }
+            >
               <RotateCcw className="mr-1.5 h-4 w-4" />
-              New Viva
+              New Interview
             </Button>
           </Link>
         </div>

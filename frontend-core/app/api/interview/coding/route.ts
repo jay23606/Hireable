@@ -8,6 +8,7 @@ import { createServerSessionClient } from '@/lib/supabase-session-server';
 import { createSupabaseServiceClient } from '@/lib/supabase-service-server';
 import { isInterviewSessionCompleted } from '@/lib/interview-history';
 import { isValidCodingSessionId } from '@/lib/coding-ide';
+import { shouldAllowDirectCoding } from '@/lib/interview-config';
 import {
   FALLBACK_CODING_PROBLEMS,
   type CodingProblemSpec,
@@ -1320,30 +1321,67 @@ async function verifyStudentVivaCompleted(userId: string): Promise<boolean> {
   return Boolean(vivaSession);
 }
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req: Request): Promise<NextResponse> {
   const supabase = createServerSessionClient();
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
+  const searchParams = new URL(req.url).searchParams;
+  const directParam = searchParams.get('direct');
+  const roundMode = searchParams.get('roundMode') ?? searchParams.get('round_mode');
+  const jobDescription = searchParams.get('jd') ?? searchParams.get('jobDescription');
+  const directAllowed = shouldAllowDirectCoding({
+    directParam,
+    roundFormat: roundMode,
+    jobDescription,
+  });
+
   const hasCompletedViva = await verifyStudentVivaCompleted(authData.user.id);
-  if (!hasCompletedViva) {
+  if (!hasCompletedViva && !directAllowed) {
     return NextResponse.json(
-      { error: 'Forbidden: Round 1 Viva must be completed before accessing coding interview.' },
+      {
+        error: 'Choose direct coding practice (or state a coding round in the JD) or complete a Viva first.',
+        round1_completed: false,
+        direct_access: false,
+      },
       { status: 403 }
     );
   }
 
   const interviewBaseUrl = getOptionalInterviewBaseUrl();
+  const upstreamParams = new URLSearchParams();
+  if (directAllowed) upstreamParams.set('direct', 'true');
+  if (roundMode) upstreamParams.set('round_mode', roundMode);
+  if (jobDescription) upstreamParams.set('job_description', jobDescription.slice(0, 2000));
+  const querySuffix = upstreamParams.toString() ? `?${upstreamParams.toString()}` : '';
+
   try {
-    const data = await serviceRequest(`${interviewBaseUrl}/api/interview/coding-problems`, {
+    const data = await serviceRequest(`${interviewBaseUrl}/api/interview/coding-problems${querySuffix}`, {
       method: 'GET',
       timeoutMs: 4000,
     });
-    return NextResponse.json(data);
+    if (isRecord(data) && Array.isArray(data.problems) && data.problems.length > 0) {
+      return NextResponse.json({
+        ...data,
+        round1_completed: hasCompletedViva,
+        direct_access: directAllowed && !hasCompletedViva,
+      });
+    }
+    return NextResponse.json({
+      status: 'ok',
+      round1_completed: hasCompletedViva,
+      direct_access: directAllowed && !hasCompletedViva,
+      problems: FALLBACK_CODING_PROBLEMS,
+    });
   } catch {
-    return NextResponse.json({ status: 'ok', problems: FALLBACK_CODING_PROBLEMS });
+    return NextResponse.json({
+      status: 'ok',
+      round1_completed: hasCompletedViva,
+      direct_access: directAllowed && !hasCompletedViva,
+      problems: FALLBACK_CODING_PROBLEMS,
+    });
   }
 }
 
@@ -1354,17 +1392,27 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  const hasCompletedViva = await verifyStudentVivaCompleted(authData.user.id);
-  if (!hasCompletedViva) {
-    return NextResponse.json(
-      { error: 'Forbidden: Round 1 Viva must be completed before accessing coding interview.' },
-      { status: 403 }
-    );
-  }
-
   const rawBody: unknown = await req.json().catch(() => null);
   if (!isRecord(rawBody)) {
     return NextResponse.json({ error: 'A JSON request body is required.' }, { status: 400 });
+  }
+
+  const directAllowed = shouldAllowDirectCoding({
+    directParam: rawBody.allow_direct === true || rawBody.direct === true,
+    roundFormat: optionalString(rawBody.round_mode) ?? optionalString(rawBody.roundMode),
+    jobDescription: optionalString(rawBody.job_description) ?? optionalString(rawBody.jobDescription),
+  });
+
+  const hasCompletedViva = await verifyStudentVivaCompleted(authData.user.id);
+  if (!hasCompletedViva && !directAllowed) {
+    return NextResponse.json(
+      {
+        error: 'Choose direct coding practice (or state a coding round in the JD) or complete a Viva first.',
+        round1_completed: false,
+        direct_access: false,
+      },
+      { status: 403 }
+    );
   }
 
   const action = rawBody.action === 'run' || rawBody.action === 'submit' ? rawBody.action : undefined;

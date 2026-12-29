@@ -22,6 +22,7 @@ import type {
   LiveKitErrorPayload,
   LiveKitEventName,
   LiveKitTranscriptEntry,
+  RoundFormat,
 } from '@/types';
 import { resolveLiveKitConnectionUrl } from '@/lib/livekit-session';
 import {
@@ -57,6 +58,8 @@ interface UseLiveKitInterviewOptions {
   speechRate?: number;
   voiceName?: string | null;
   keyterms?: string[];
+  roundFormat?: RoundFormat;
+  includeCoding?: boolean;
   onGreeting?: (payload: LiveKitGreetingPayload) => void;
   onQuestion?: (payload: LiveKitQuestionPayload) => void;
   onTranscript?: (payload: LiveKitTranscriptPayload) => void;
@@ -801,7 +804,10 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     questionPlanRef.current = plan;
     currentPlanIndexRef.current = 0;
 
-    const greetingText = getConversationalGreeting(targetRole);
+    const greetingText = getConversationalGreeting(targetRole, {
+      roundFormat: optionsRef.current.roundFormat,
+      includeCoding: optionsRef.current.includeCoding,
+    });
     setCurrentGreeting(greetingText);
     optionsRef.current.onGreeting?.({ message: greetingText });
 
@@ -1316,14 +1322,20 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
 
       if (nextIndex < plan.length) {
         // Acknowledge and transition to next question with warm conversational voice
-        const transitionPhrase = getConversationalTransition(nextIndex, plan.length);
+        const transitionPhrase = getConversationalTransition(nextIndex, plan.length, {
+          roundFormat: optionsRef.current.roundFormat,
+          includeCoding: optionsRef.current.includeCoding,
+        });
         markLatencyStage('first_token');
         speakInterviewerAudio(transitionPhrase, () => {
           presentQuestionIndex(nextIndex);
         });
       } else {
         // Viva completed! Speak final message and compile results immediately
-        const closingPhrase = getConversationalClosing();
+        const closingPhrase = getConversationalClosing({
+          roundFormat: optionsRef.current.roundFormat,
+          includeCoding: optionsRef.current.includeCoding,
+        });
         markLatencyStage('first_token');
         speakInterviewerAudio(closingPhrase, () => {
           const targetRole = optionsRef.current.targetRole || 'Software Engineer';

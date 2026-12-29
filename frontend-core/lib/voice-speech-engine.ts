@@ -6,6 +6,7 @@ import type {
   LiveKitQuestionPayload,
   LiveKitResultsPayload,
   LiveKitTranscriptEntry,
+  RoundFormat,
   TranscriptAlternative,
 } from '@/types';
 import {
@@ -392,10 +393,300 @@ const DEFAULT_QUESTIONS: Record<string, VoicePlanItem[]> = {
       expectedConcepts: ['load shedding', 'graceful degradation', 'bulkhead pattern', 'health check probing', 'rate limiting'],
     },
   ],
+  product: [
+    {
+      id: 'pm-q1',
+      category: 'Prioritization & Strategy',
+      text: 'How do you prioritize competing roadmap items when engineering capacity is constrained and stakeholders disagree?',
+      expectedConcepts: ['impact vs effort', 'metrics', 'stakeholder alignment', 'trade-offs'],
+    },
+    {
+      id: 'pm-q2',
+      category: 'Discovery & Metrics',
+      text: 'Walk through how you would define success metrics and run discovery for a new feature aimed at improving user retention.',
+      expectedConcepts: ['north star metric', 'guardrail metrics', 'user interviews', 'experimentation'],
+    },
+    {
+      id: 'pm-q3',
+      category: 'Root-Cause Analysis',
+      text: 'Suppose weekly active users dropped 15% after a release. How would you investigate the cause and decide the next action?',
+      expectedConcepts: ['segmentation', 'funnel analysis', 'rollback criteria', 'communication'],
+    },
+    {
+      id: 'pm-q4',
+      category: 'Cross-Functional Execution',
+      text: 'Describe a time you changed course on a product decision after receiving conflicting feedback from users and internal teams.',
+      expectedConcepts: ['evidence', 'alignment', 'decision log', 'outcome'],
+    },
+    {
+      id: 'pm-q5',
+      category: 'Launch & Adoption',
+      text: 'How do you plan a phased launch and measure whether customers are adopting the solution as intended?',
+      expectedConcepts: ['beta rollout', 'activation funnel', 'feedback loop', 'go-to-market'],
+    },
+  ],
+  business: [
+    {
+      id: 'biz-q1',
+      category: 'Problem Structuring',
+      text: 'Tell me about a time you turned an ambiguous business request into a concrete, measurable deliverable.',
+      expectedConcepts: ['scoping', 'requirements', 'stakeholders', 'measurable outcome'],
+    },
+    {
+      id: 'biz-q2',
+      category: 'Data & Decision Quality',
+      text: 'How do you verify the accuracy of source data before presenting a recommendation to leadership?',
+      expectedConcepts: ['reconciliation', 'assumptions', 'edge cases', 'validation'],
+    },
+    {
+      id: 'biz-q3',
+      category: 'Prioritization',
+      text: 'Describe a situation where you had to manage competing deadlines with limited resources. How did you decide what came first?',
+      expectedConcepts: ['risk assessment', 'communication', 'trade-offs', 'delivery'],
+    },
+    {
+      id: 'biz-q4',
+      category: 'Stakeholder Communication',
+      text: 'How do you communicate a recommendation when a stakeholder disagrees with the underlying numbers?',
+      expectedConcepts: ['active listening', 'evidence', 'alignment', 'next steps'],
+    },
+    {
+      id: 'biz-q5',
+      category: 'Process Improvement',
+      text: 'Give an example of a workflow or reporting bottleneck you identified and improved.',
+      expectedConcepts: ['baseline', 'root cause', 'process change', 'impact'],
+    },
+  ],
+  design: [
+    {
+      id: 'des-q1',
+      category: 'User Research & Framing',
+      text: 'Walk through how you framed the user problem before sketching solutions in a recent design project.',
+      expectedConcepts: ['user pain points', 'research synthesis', 'constraints', 'problem statement'],
+    },
+    {
+      id: 'des-q2',
+      category: 'Information Architecture',
+      text: 'How do you simplify a dense workflow so new users can finish key tasks without sacrificing efficiency for returning users?',
+      expectedConcepts: ['progressive disclosure', 'hierarchy', 'usability testing', 'accessibility'],
+    },
+    {
+      id: 'des-q3',
+      category: 'Critique & Iteration',
+      text: 'Describe a design critique where feedback changed your direction. How did you validate the updated solution?',
+      expectedConcepts: ['feedback synthesis', 'iteration', 'usability evidence', 'trade-offs'],
+    },
+    {
+      id: 'des-q4',
+      category: 'Design Systems & Accessibility',
+      text: 'How do you handle accessibility checks and design-system consistency when delivering under a tight timeline?',
+      expectedConcepts: ['contrast', 'keyboard navigation', 'components', 'handoff'],
+    },
+    {
+      id: 'des-q5',
+      category: 'Handoff & Outcomes',
+      text: 'How do you measure whether a shipped design change actually improved the user experience?',
+      expectedConcepts: ['task completion', 'error rate', 'qualitative feedback', 'follow-up'],
+    },
+  ],
+  marketing_sales: [
+    {
+      id: 'ms-q1',
+      category: 'Positioning & Messaging',
+      text: 'How do you tailor messaging when pitching the same product to two different customer segments?',
+      expectedConcepts: ['audience insight', 'value proposition', 'objection handling', 'proof points'],
+    },
+    {
+      id: 'ms-q2',
+      category: 'Funnel & Conversion',
+      text: 'Walk through how you diagnose a drop-off between lead generation and conversion.',
+      expectedConcepts: ['funnel stages', 'qualification', 'follow-up cadence', 'conversion metric'],
+    },
+    {
+      id: 'ms-q3',
+      category: 'Campaign Execution',
+      text: 'Describe a campaign or outreach initiative that underperformed at first. What did you change and what happened next?',
+      expectedConcepts: ['hypothesis', 'iteration', 'measurement', 'result'],
+    },
+    {
+      id: 'ms-q4',
+      category: 'Objection Handling',
+      text: 'How do you handle a prospect who says your solution is too expensive compared with an alternative?',
+      expectedConcepts: ['discovery', 'ROI', 'differentiation', 'next step'],
+    },
+    {
+      id: 'ms-q5',
+      category: 'Pipeline Discipline',
+      text: 'How do you prioritize accounts or channels when you only have limited budget or time this quarter?',
+      expectedConcepts: ['ROI', 'ICP fit', 'experimentation', 'tracking'],
+    },
+  ],
+  operations: [
+    {
+      id: 'ops-q1',
+      category: 'Process Reliability',
+      text: 'Describe how you mapped out a recurring operational process to reduce errors or turnaround time.',
+      expectedConcepts: ['SLA', 'bottleneck', 'SOP', 'measurement'],
+    },
+    {
+      id: 'ops-q2',
+      category: 'Incident & Escalation',
+      text: 'Tell me about an unexpected operational disruption you handled. How did you triage impact and keep stakeholders informed?',
+      expectedConcepts: ['triage', 'escalation', 'communication', 'contingency'],
+    },
+    {
+      id: 'ops-q3',
+      category: 'Vendor & Resource Coordination',
+      text: 'How do you evaluate trade-offs between cost, speed, and quality when coordinating across teams or vendors?',
+      expectedConcepts: ['risk', 'KPIs', 'contracts', 'accountability'],
+    },
+    {
+      id: 'ops-q4',
+      category: 'Capacity Planning',
+      text: 'How do you forecast workload spikes and prepare a team or process ahead of peak demand?',
+      expectedConcepts: ['forecasting', 'buffer planning', 'handoffs', 'review'],
+    },
+    {
+      id: 'ops-q5',
+      category: 'Continuous Improvement',
+      text: 'Give an example of a manual task or handoff gap you eliminated with better documentation or workflow design.',
+      expectedConcepts: ['root cause', 'adoption', 'time saved', 'verification'],
+    },
+  ],
+  hr_people: [
+    {
+      id: 'hr-q1',
+      category: 'Structured Hiring',
+      text: 'How do you design a structured hiring process that keeps evaluations fair and aligned with role requirements?',
+      expectedConcepts: ['rubric', 'bias reduction', 'role criteria', 'calibration'],
+    },
+    {
+      id: 'hr-q2',
+      category: 'Conflict Resolution',
+      text: 'Walk through how you handled a sensitive disagreement between team members while maintaining confidentiality and trust.',
+      expectedConcepts: ['listening', 'neutrality', 'documentation', 'resolution'],
+    },
+    {
+      id: 'hr-q3',
+      category: 'Candidate Experience',
+      text: 'What steps do you take to keep candidates informed and engaged when hiring timelines slip?',
+      expectedConcepts: ['transparency', 'expectations', 'stakeholder updates', 'feedback'],
+    },
+    {
+      id: 'hr-q4',
+      category: 'Stakeholder Alignment',
+      text: 'Describe a time a hiring manager had unrealistic role expectations. How did you use data or market context to align?',
+      expectedConcepts: ['market data', 'trade-offs', 'priorities', 'outcome'],
+    },
+    {
+      id: 'hr-q5',
+      category: 'Retention & Onboarding',
+      text: 'How do you measure whether an onboarding program is helping new hires ramp up effectively?',
+      expectedConcepts: ['30-60-90 goals', 'feedback surveys', 'retention', 'iteration'],
+    },
+  ],
+  finance: [
+    {
+      id: 'fin-q1',
+      category: 'Reconciliation & Accuracy',
+      text: 'Walk through how you reconcile conflicting figures across two financial statements or ledger exports.',
+      expectedConcepts: ['audit trail', 'cutoff timing', 'variance check', 'documentation'],
+    },
+    {
+      id: 'fin-q2',
+      category: 'Variance Analysis',
+      text: 'If monthly operating expenses rose 12% above forecast, how would you break down the variance for leadership?',
+      expectedConcepts: ['budget vs actual', 'drivers', 'one-off vs recurring', 'recommendation'],
+    },
+    {
+      id: 'fin-q3',
+      category: 'Controls & Compliance',
+      text: 'What internal controls help prevent duplicate payments or unauthorized adjustments during month-end close?',
+      expectedConcepts: ['segregation of duties', 'approvals', 'review checklist', 'auditability'],
+    },
+    {
+      id: 'fin-q4',
+      category: 'Forecasting & Assumptions',
+      text: 'How do you validate assumptions and communicate downside risk when building a short-term cash flow forecast?',
+      expectedConcepts: ['sensitivity', 'historical baseline', 'working capital', 'risk disclosure'],
+    },
+    {
+      id: 'fin-q5',
+      category: 'Process Efficiency',
+      text: 'Tell me about a recurring close, reporting, or invoicing issue you resolved and how you verified it did not recur.',
+      expectedConcepts: ['root cause', 'template check', 'peer review', 'outcome'],
+    },
+  ],
 };
 
 export function getRoleDomain(targetRole: string): string {
   const r = (targetRole || '').toLowerCase();
+  if (
+    r.includes('account') ||
+    r.includes('finance') ||
+    r.includes('financial') ||
+    r.includes('audit') ||
+    r.includes('tax') ||
+    r.includes('bookkeep')
+  ) {
+    return 'finance';
+  }
+  if (
+    r.includes('human resource') ||
+    /\bhr\b/.test(r) ||
+    r.includes('recruit') ||
+    r.includes('talent') ||
+    r.includes('people ops')
+  ) {
+    return 'hr_people';
+  }
+  if (
+    r.includes('sales') ||
+    r.includes('marketing') ||
+    r.includes('growth') ||
+    r.includes('brand') ||
+    r.includes('content') ||
+    r.includes('copywrit') ||
+    r.includes('seo') ||
+    r.includes('business development')
+  ) {
+    return 'marketing_sales';
+  }
+  if (
+    r.includes('operations') ||
+    r.includes('supply chain') ||
+    r.includes('logistics') ||
+    r.includes('procurement') ||
+    r.includes('customer success') ||
+    r.includes('customer support')
+  ) {
+    return 'operations';
+  }
+  if (r.includes('product manager') || r.includes('product owner') || /\bpm\b/.test(r)) {
+    return 'product';
+  }
+  if (
+    r.includes('business analyst') ||
+    r.includes('consultant') ||
+    r.includes('project manager') ||
+    r.includes('program manager') ||
+    r.includes('scrum master') ||
+    r.includes('legal') ||
+    r.includes('compliance') ||
+    r.includes('admin')
+  ) {
+    return 'business';
+  }
+  if (
+    r.includes('ux researcher') ||
+    r.includes('graphic design') ||
+    r.includes('product design') ||
+    r.includes('ui/ux') ||
+    r.includes('interaction design') ||
+    (r.includes('designer') && !r.includes('engineer') && !r.includes('developer'))
+  ) {
+    return 'design';
+  }
   if (
     r.includes('devops') ||
     r.includes('cloud') ||
@@ -501,7 +792,17 @@ export function getRoleDomain(targetRole: string): string {
   ) {
     return 'backend';
   }
-  return 'system_design';
+  if (
+    r.includes('software') ||
+    r.includes('engineer') ||
+    r.includes('developer') ||
+    r.includes('architect') ||
+    r.includes('programmer') ||
+    r.includes('systems')
+  ) {
+    return 'system_design';
+  }
+  return 'business';
 }
 
 function sampleBalancedQuestions(pool: VoicePlanItem[], count = 5): VoicePlanItem[] {
@@ -547,23 +848,52 @@ export function buildInterviewQuestionPlan(targetRole: string, topics: string[] 
   return sampleBalancedQuestions(domainQuestions, 5);
 }
 
-export function getConversationalGreeting(role: string): string {
-  return `Hello and welcome! I will be your technical interviewer for the ${role} position today. We are beginning Round 1: our technical and architectural viva. Feel free to speak naturally and explain your thought process as you would in a real senior engineering interview. Let's start with our first question.`;
+export interface ConversationalPromptOptions {
+  includeCoding?: boolean;
+  roundFormat?: RoundFormat;
 }
 
-export function getConversationalTransition(nextIndex: number, totalQuestions: number): string {
+export function getConversationalGreeting(
+  role: string,
+  options?: ConversationalPromptOptions,
+): string {
+  const isTwoRound =
+    options?.roundFormat === 'viva_then_coding' || options?.includeCoding === true;
+  if (isTwoRound) {
+    return `Hello and welcome! I will be your interviewer for the ${role} position today. We are beginning the live interview portion covering core fundamentals, trade-offs, and practical judgment before any coding round. Feel free to speak naturally and explain your thought process. Let's start with our first question.`;
+  }
+  return `Hello and welcome! I will be your interviewer for the ${role} position today. We will cover role-specific fundamentals, past experience, and practical judgment—no coding IDE round is required for this session. Feel free to speak naturally and explain your thought process. Let's start with our first question.`;
+}
+
+export function getConversationalTransition(
+  nextIndex: number,
+  totalQuestions: number,
+  options?: ConversationalPromptOptions,
+): string {
+  const isLast = nextIndex >= totalQuestions - 1;
+  if (isLast) {
+    const isTwoRound =
+      options?.roundFormat === 'viva_then_coding' || options?.includeCoding === true;
+    return isTwoRound
+      ? 'Excellent breakdown. That brings us to our final viva question before the optional coding step.'
+      : 'Excellent breakdown. That brings us to our final question for this interview.';
+  }
   const transitions = [
     'Thank you for that thoughtful explanation. Let us move to our next topic.',
     'Great points. That gives me good context on your thought process. Here is the next scenario.',
-    'Very well explained. Building on those fundamentals, let us explore an architectural question.',
-    'Excellent breakdown. That brings us to our final viva question for Round 1.',
+    'Very well explained. Building on those points, let us explore another practical scenario.',
   ];
   const idx = Math.min(nextIndex - 1, transitions.length - 1);
   return transitions[Math.max(0, idx)] || `Thank you. Moving to question ${nextIndex + 1} of ${totalQuestions}.`;
 }
 
-export function getConversationalClosing(): string {
-  return 'Fantastic job! That concludes all questions for our Round 1 technical viva. Please proceed to Round 2 in the Monaco IDE, where you will write actual code, and the platform will parse execution results to grade your algorithmic efficiency.';
+export function getConversationalClosing(
+  options?: ConversationalPromptOptions,
+): string {
+  if (options?.roundFormat === 'viva_then_coding') {
+    return 'Great job! That concludes the viva portion of your session. When you are ready, you can open the Coding IDE to continue with the coding practice round.';
+  }
+  return 'Great job! That concludes all questions for this interview. Your feedback and transcript will be ready on your results page shortly.';
 }
 
 export interface VoiceSynthesizerConfig {

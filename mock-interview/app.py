@@ -22,7 +22,7 @@ from agent.providers import (
     SpeechToText,
     TextToSpeech,
 )
-from agent.session import InterviewSession
+from agent.session import InterviewSession, detect_jd_round_signal
 from scoring.coding_evaluator import (
     CODING_PROBLEM_BANK,
     evaluate_coding_submission,
@@ -49,6 +49,22 @@ class CodingSubmissionPayload(BaseModel):
     follow_up_answer: str | None = None
     run_sandbox: bool = False
     action: str = "submit"
+    allow_direct: bool = False
+    round_mode: str | None = None
+    job_description: str | None = None
+
+
+def _is_direct_coding_allowed(
+    *,
+    direct: bool = False,
+    round_mode: str | None = None,
+    job_description: str | None = None,
+) -> bool:
+    if direct:
+        return True
+    if (round_mode or "").strip().lower() == "coding_only":
+        return True
+    return detect_jd_round_signal(job_description) in {"coding_stated", "viva_then_coding"}
 
 
 MAX_AUDIO_BASE64_LENGTH = 15 * 1024 * 1024  # 15MB base64 limit (~10MB decoded)
@@ -96,6 +112,9 @@ def create_app(
     @app.get("/api/interview/coding-problems")
     async def list_coding_problems(
         student_id: str | None = None,
+        direct: bool = False,
+        round_mode: str | None = None,
+        job_description: str | None = None,
         authorization: str | None = Header(None),
     ) -> dict[str, object]:
         """Return the curated problem bank with public example cases only."""
@@ -105,18 +124,31 @@ def create_app(
                 token = parse_bearer_token(authorization)
                 resolved_student = authenticate_student(token)
 
-        # Gate Round 2: Only activated if Round 1 (Technical Viva) was completed
-        if resolved_student and resolved_student not in {"service_caller", "e2e_candidate"} and not has_completed_round1(resolved_student):
+        direct_allowed = _is_direct_coding_allowed(
+            direct=direct,
+            round_mode=round_mode,
+            job_description=job_description,
+        )
+        round1_done = (
+            has_completed_round1(resolved_student)
+            if resolved_student and resolved_student not in {"service_caller", "e2e_candidate"}
+            else True
+        )
+
+        # Gate Round 2 unless Round 1 was completed or direct coding is explicitly requested / stated by JD
+        if resolved_student and resolved_student not in {"service_caller", "e2e_candidate"} and not round1_done and not direct_allowed:
             return {
                 "status": "locked",
                 "round1_completed": False,
-                "message": "Round 2 (Coding & Problem Solving IDE) is locked until Round 1 (Technical Viva) is completed.",
+                "direct_access": False,
+                "message": "Select direct coding practice (or state a coding round in the JD) or complete a Viva first.",
                 "problems": [],
             }
 
         return {
             "status": "ok",
-            "round1_completed": True,
+            "round1_completed": round1_done,
+            "direct_access": direct_allowed and not round1_done,
             "problems": [
                 {
                     "id": p.id,
@@ -162,13 +194,20 @@ def create_app(
                     detail=str(exc),
                 ) from exc
 
-        # Gating: Round 2 is only activated after Round 1 (Technical Viva) is completed
+        # Gate coding unless Round 1 was completed or direct coding is explicitly requested / stated by JD
         student_for_gating = submission.student_id or (verified_student_id if verified_student_id != "service_caller" else None)
-        if require_auth and student_for_gating and not has_completed_round1(student_for_gating):
+        direct_allowed = _is_direct_coding_allowed(
+            direct=submission.allow_direct,
+            round_mode=submission.round_mode,
+            job_description=submission.job_description,
+        )
+        round1_done = has_completed_round1(student_for_gating) if student_for_gating else True
+        if require_auth and student_for_gating and not round1_done and not direct_allowed:
             return {
                 "status": "locked",
                 "round1_completed": False,
-                "error": "Round 2 (Coding & Problem Solving IDE) is locked. You must complete Round 1 (Technical Viva) first.",
+                "direct_access": False,
+                "error": "Select direct coding practice (or state a coding round in the JD) or complete a Viva first.",
             }
 
         try:
@@ -207,7 +246,8 @@ def create_app(
 
         return {
             "status": "ok",
-            "round1_completed": True,
+            "round1_completed": round1_done,
+            "direct_access": direct_allowed and not round1_done,
             "persisted": persisted_interview_id is not None,
             "interview_id": persisted_interview_id,
             "result": result.model_dump(),

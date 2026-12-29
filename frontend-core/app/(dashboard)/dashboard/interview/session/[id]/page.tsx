@@ -42,6 +42,8 @@ import { useProfileStore } from '@/stores/profile-store';
 import { toast } from '@/lib/toast';
 import { supabase } from '@/lib/supabase-client';
 import { markRound1Completed } from '@/lib/round-status';
+import { normalizeRoundFormat } from '@/lib/interview-config';
+import type { RoundFormat } from '@/types';
 import type {
   LiveKitQuestionPayload,
   LiveKitTranscriptPayload,
@@ -121,6 +123,17 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
     }
   }, [stopAndUpload]);
 
+  const [sessionMeta, setSessionMeta] = useState<{
+    targetRole?: string;
+    topics?: string[];
+    mode?: string;
+    durationMinutes?: number;
+    difficulty?: 'easy' | 'medium' | 'hard' | 'adaptive';
+    experienceLevel?: string;
+    roundFormat?: RoundFormat;
+    includeCoding?: boolean;
+  } | null>(null);
+
   const handleResults = useCallback(async (p: LiveKitResultsPayload) => {
     if (finishTimeoutRef.current) {
       clearTimeout(finishTimeoutRef.current);
@@ -169,21 +182,16 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
       void useProfileStore.getState().analyze(user.id);
     }
     if (persisted && vivaCompleted) {
-      toast.success('Interview completed. Round 2 is now unlocked.');
+      toast.success(
+        sessionMeta?.roundFormat === 'viva_then_coding' || sessionMeta?.includeCoding === true
+          ? 'Interview completed. Coding IDE round is ready.'
+          : 'Interview completed. Your results are ready.'
+      );
     } else {
-      toast.warning('Interview ended. Results are available, but Round 2 remains locked until a completed Viva is persisted.');
+      toast.warning('Interview ended. Results are available, though session completion could not be persisted.');
     }
     router.push(`/dashboard/interview/results/${id}`);
-  }, [finalizeRecording, id, liveKitStore, router, user?.id]);
-
-  const [sessionMeta, setSessionMeta] = useState<{
-    targetRole?: string;
-    topics?: string[];
-    mode?: string;
-    durationMinutes?: number;
-    difficulty?: 'easy' | 'medium' | 'hard' | 'adaptive';
-    experienceLevel?: string;
-  } | null>(null);
+  }, [finalizeRecording, id, liveKitStore, router, sessionMeta?.includeCoding, sessionMeta?.roundFormat, user?.id]);
 
   useEffect(() => {
     if (!id) return;
@@ -207,6 +215,12 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
               ? cfg.difficulty
               : undefined,
             experienceLevel: typeof cfg.experienceLevel === 'string' ? cfg.experienceLevel : undefined,
+            roundFormat: normalizeRoundFormat(cfg.roundFormat ?? cfg.round_format),
+            includeCoding: typeof cfg.includeCoding === 'boolean'
+              ? cfg.includeCoding
+              : typeof cfg.include_coding === 'boolean'
+              ? cfg.include_coding
+              : undefined,
           });
         }
       } catch {
@@ -241,6 +255,8 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
     targetRole: effectiveTargetRole,
     topics: effectiveTopics,
     userId: user?.id,
+    roundFormat: sessionMeta?.roundFormat,
+    includeCoding: sessionMeta?.includeCoding,
     onGreeting: handleGreeting,
     onQuestion: handleQuestion,
     onTranscript: handleTranscript,
@@ -516,9 +532,13 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
             }
 
             if (persisted && vivaCompleted) {
-              toast.success('Interview completed. Round 2 is now unlocked.');
+              toast.success(
+                sessionMeta?.roundFormat === 'viva_then_coding' || sessionMeta?.includeCoding === true
+                  ? 'Interview completed. Coding IDE round is ready.'
+                  : 'Interview completed. Your results are ready.'
+              );
             } else {
-              toast.warning('Interview ended. Results are available, but Round 2 remains locked until a completed Viva is persisted.');
+              toast.warning('Interview ended. Results are available, though session completion could not be persisted.');
             }
             router.push(`/dashboard/interview/results/${id}`);
           }}

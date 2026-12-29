@@ -17,11 +17,21 @@ import {
   createInterviewSession,
   getLiveKitClientConfiguration,
 } from '@/lib/livekit-session';
-import { resolveInterviewFocusTopics } from '@/lib/interview-config';
+import {
+  normalizeRoundFormat,
+  resolveInterviewFocusTopics,
+  resolveRoundFormatPlan,
+} from '@/lib/interview-config';
 import { RoleCombobox } from '@/components/interview/RoleCombobox';
 import { InterviewLimitModal } from '@/components/interview/InterviewLimitModal';
 import { checkRound1Completed } from '@/lib/round-status';
-import type { CompanyType, Difficulty, ExperienceLevel, LiveKitSessionRequest } from '@/types';
+import type {
+  CompanyType,
+  Difficulty,
+  ExperienceLevel,
+  LiveKitSessionRequest,
+  RoundFormat,
+} from '@/types';
 import { toast } from '@/lib/toast';
 
 const durations = [15, 20] as const;
@@ -56,6 +66,9 @@ function ConfigureInterviewContent() {
   const queryCompany = searchParams.get('company');
   const querySkills = searchParams.get('skills');
   const queryJobId = searchParams.get('jobId');
+  const queryJd = searchParams.get('jd');
+  const queryRound = searchParams.get('round');
+  const queryNoCoding = searchParams.get('noCoding');
 
   const user = useAuthStore((state) => state.user);
   const profile = useProfileStore((state) => state.profile);
@@ -66,8 +79,13 @@ function ConfigureInterviewContent() {
   const interviewCredits = typeof profile?.interviewCredits === 'number' ? profile.interviewCredits : 3;
   const isLocked = !isPremium && interviewCredits <= 0;
 
+  const initialRoundFormat: RoundFormat =
+    queryNoCoding === '1' || queryNoCoding === 'true'
+      ? 'viva_only'
+      : normalizeRoundFormat(queryRound);
+
   const [showPaywallModal, setShowPaywallModal] = useState(false);
-  const [roundType, setRoundType] = useState<'round1' | 'round2' | 'both'>('round1');
+  const [roundFormat, setRoundFormat] = useState<RoundFormat>(initialRoundFormat);
   const [isRound1Done, setIsRound1Done] = useState(false);
   const [targetRole, setTargetRole] = useState(queryRole || '');
   const [topics, setTopics] = useState<string[]>([]);
@@ -79,9 +97,23 @@ function ConfigureInterviewContent() {
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>('entry_level');
   const [companyType, setCompanyType] = useState<CompanyType>('other');
   const [targetCompany, setTargetCompany] = useState(queryCompany || '');
+  const [jobDescription, setJobDescription] = useState(queryJd || '');
   const [customInstructions, setCustomInstructions] = useState('');
   const [isLaunchingRound2, setIsLaunchingRound2] = useState(false);
   const livekitConfiguration = getLiveKitClientConfiguration();
+
+  const roundPlan = resolveRoundFormatPlan({
+    targetRole: targetRole.trim() || queryRole || '',
+    roundFormat,
+    jobDescription,
+    durationMinutes,
+  });
+  const canLaunchCodingDirectly =
+    roundPlan.allowDirectCoding ||
+    isRound1Done ||
+    roundFormat === 'coding_only';
+  const isCodingOnly = roundPlan.resolvedMode === 'coding_only';
+  const isVivaOnly = roundPlan.resolvedMode === 'viva_only';
 
   useEffect(() => {
     if (user?.id) {
@@ -101,6 +133,10 @@ function ConfigureInterviewContent() {
       setTargetCompany(queryCompany);
     }
 
+    if (queryJd) {
+      setJobDescription(queryJd);
+    }
+
     if (querySkills) {
       const parsed = querySkills.split(',').map((s) => s.trim()).filter(Boolean);
       if (parsed.length > 0) {
@@ -109,7 +145,7 @@ function ConfigureInterviewContent() {
     } else if (profile?.skills?.length) {
       setTopics((current) => (current.length === 0 ? profile.skills.slice(0, 6) : current));
     }
-  }, [queryRole, queryCompany, querySkills, profile?.targetRole, profile?.skills]);
+  }, [queryRole, queryCompany, queryJd, querySkills, profile?.targetRole, profile?.skills]);
 
   const addTopic = () => {
     const topic = topicInput.trim();
@@ -141,9 +177,14 @@ function ConfigureInterviewContent() {
       return;
     }
 
-    if (roundType === 'round2') {
+    if (isCodingOnly) {
       setIsLaunchingRound2(true);
-      router.push('/dashboard/interview/coding');
+      const params = new URLSearchParams();
+      if (!isRound1Done) params.set('direct', '1');
+      params.set('roundMode', 'coding_only');
+      if (targetRole.trim()) params.set('role', targetRole.trim());
+      if (jobDescription.trim()) params.set('jd', jobDescription.trim().slice(0, 1500));
+      router.push(`/dashboard/interview/coding?${params.toString()}`);
       return;
     }
 
@@ -164,6 +205,7 @@ function ConfigureInterviewContent() {
       const request: LiveKitSessionRequest = {
         studentId: user.id,
         targetRole: normalizedTargetRole,
+        jobId: queryJobId || undefined,
         topics: focusTopics,
         focusAreas: focusTopics,
         difficulty,
@@ -171,9 +213,13 @@ function ConfigureInterviewContent() {
         experienceLevel,
         companyType,
         targetCompany: targetCompany.trim() || undefined,
+        jobDescription: jobDescription.trim() || undefined,
         customInstructions: customInstructions.trim() || undefined,
         mode,
         provider,
+        roundFormat,
+        includeCoding: roundPlan.includeCoding,
+        questionCounts: roundPlan.questionCounts,
       };
       const session = await createInterviewSession(request);
       await hydrateProfile(user.id);
@@ -211,8 +257,8 @@ function ConfigureInterviewContent() {
         title="Interview studio"
         description={
           user
-            ? "Two-Round AI Evaluation Unlocked. Practice theoretical system design viva or live coding with IDE."
-            : "Preview Mode: Sign in to unlock the two-round technical interview assessment system."
+            ? 'Choose an oral viva (with or without coding), a direct coding IDE session, or both—matched to your job description or preference.'
+            : 'Preview Mode: Sign in to practice oral vivas, direct coding IDE sessions, or both based on your target role.'
         }
       />
 
@@ -224,23 +270,80 @@ function ConfigureInterviewContent() {
             </span>
             <div>
               <p className="text-sm font-semibold text-stone-100">
-                Tailored interview preparation for {queryCompany}
+                Practice setup for {queryCompany}
               </p>
               <p className="text-xs text-stone-400">
-                Opening: <span className="font-medium text-stone-200">{queryRole || targetRole || 'Software Engineering'}</span>. Questions will test core technologies and situational problem-solving for this company.
+                Role reference: <span className="font-medium text-stone-200">{queryRole || targetRole || 'Target role'}</span>. No verified interview-stage process is stored for this company—paste the job description or pick your round format below.
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Round Selection Cards */}
+      {/* Round Format Selection Cards */}
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {(
+            [
+              {
+                value: 'auto' as const,
+                label: 'Auto (JD & role)',
+                detail: 'Matches stated JD rounds; asks when uncertain.',
+              },
+              {
+                value: 'viva_only' as const,
+                label: 'Viva only (No coding)',
+                detail: 'Oral or text interview only; coding IDE skipped.',
+              },
+              {
+                value: 'coding_only' as const,
+                label: 'Coding IDE (Direct)',
+                detail: 'Jump straight into live coding without a viva.',
+              },
+              {
+                value: 'viva_then_coding' as const,
+                label: 'Viva + Coding IDE',
+                detail: 'Optional two-step flow when coding is expected.',
+              },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              data-testid={`round-format-${option.value}`}
+              onClick={() => setRoundFormat(option.value)}
+              className={`rounded-xl border p-3.5 text-left transition-colors ${
+                roundFormat === option.value
+                  ? 'border-[#D93829] bg-[#28201E]'
+                  : 'border-stone-800 bg-[#28201E]/60 hover:border-stone-700'
+              }`}
+            >
+              <p className="text-xs font-semibold text-stone-100">{option.label}</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-stone-400">{option.detail}</p>
+            </button>
+          ))}
+        </div>
+
+        <p
+          role="status"
+          data-testid="round-plan-reason"
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+            roundPlan.needsUserChoice
+              ? 'border-amber-500/30 bg-amber-950/20 text-amber-200'
+              : 'border-stone-800 bg-stone-900/70 text-stone-300'
+          }`}
+        >
+          {roundPlan.reason}
+        </p>
+      </div>
+
+      {/* Round Preview Cards */}
       <div className="grid gap-4 sm:grid-cols-2">
         <button
           type="button"
-          onClick={() => setRoundType('round1')}
+          onClick={() => setRoundFormat(isVivaOnly ? 'viva_only' : 'viva_then_coding')}
           className={`flex flex-col rounded-2xl border p-5 text-left transition-colors ${
-            roundType === 'round1'
+            !isCodingOnly
               ? 'border-[#D93829] bg-[#28201E]'
               : 'border-stone-800 bg-[#28201E]/60 hover:border-stone-700'
           }`}
@@ -251,13 +354,15 @@ function ConfigureInterviewContent() {
                 <Mic2 className="h-4 w-4" />
               </span>
               <div>
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">Round 1</span>
-                <h3 className="text-sm font-bold text-stone-100">Technical viva</h3>
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                  {isVivaOnly ? 'Viva only' : 'Viva session'}
+                </span>
+                <h3 className="text-sm font-bold text-stone-100">Role &amp; fundamentals viva</h3>
               </div>
             </div>
             {user ? (
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                Unlocked · Ready
+                Ready
               </span>
             ) : (
               <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[10px] font-semibold text-orange-400">
@@ -266,7 +371,7 @@ function ConfigureInterviewContent() {
             )}
           </div>
           <p className="mt-3 text-xs leading-relaxed text-stone-400">
-            15–20 min voice technical viva covering fundamentals, system architecture, trade-offs, and HR.
+            15–20 min voice or text interview covering role fundamentals, experience, trade-offs, and behavioral questions.
           </p>
         </button>
 
@@ -281,28 +386,28 @@ function ConfigureInterviewContent() {
               setShowPaywallModal(true);
               return;
             }
-            if (!isRound1Done) {
-              toast.info('Round 2 is locked. Please complete Round 1 Technical Viva first!');
+            if (isVivaOnly) {
+              toast.info('Coding IDE is skipped in Viva only mode. Switch format to include coding.');
               return;
             }
-            setRoundType('round2');
+            setRoundFormat('coding_only');
           }}
           className={`flex flex-col rounded-2xl border p-5 text-left transition-colors ${
-            roundType === 'round2'
+            isCodingOnly
               ? 'border-[#D93829] bg-[#28201E]'
-              : !user || !isRound1Done
-              ? 'border-stone-800 bg-[#28201E]/40 opacity-75 cursor-not-allowed'
+              : isVivaOnly
+              ? 'border-stone-800 bg-[#28201E]/30 opacity-60'
               : 'border-stone-800 bg-[#28201E]/60 hover:border-stone-700'
           }`}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <span className={`grid h-8 w-8 place-items-center rounded-lg border border-stone-800 ${user && isRound1Done ? 'bg-stone-900 text-stone-200' : 'bg-orange-500/10 text-orange-400'}`}>
-                {user && isRound1Done ? <Code2 className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              <span className={`grid h-8 w-8 place-items-center rounded-lg border border-stone-800 ${user && !isVivaOnly ? 'bg-stone-900 text-stone-200' : 'bg-stone-900/60 text-stone-400'}`}>
+                {user && !isVivaOnly ? <Code2 className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
               </span>
               <div>
-                <span className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${user && isRound1Done ? 'text-stone-400' : 'text-orange-400'}`}>
-                  {user && isRound1Done ? 'Round 2' : 'Round 2 (Locked)'}
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                  {isVivaOnly ? 'Skipped · No coding' : canLaunchCodingDirectly ? 'Direct coding available' : 'Optional coding'}
                 </span>
                 <h3 className="text-sm font-bold text-stone-100">DSA + web dev IDE</h3>
               </div>
@@ -311,20 +416,24 @@ function ConfigureInterviewContent() {
               <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[10px] font-semibold text-orange-400">
                 Sign In to Unlock
               </span>
-            ) : isRound1Done ? (
+            ) : isVivaOnly ? (
+              <span className="rounded-full border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] font-semibold text-stone-400">
+                No Coding
+              </span>
+            ) : canLaunchCodingDirectly ? (
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                Unlocked · Ready
+                Ready
               </span>
             ) : (
-              <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[10px] font-semibold text-orange-400">
-                Finish Round 1 First
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                Optional · Click to choose
               </span>
             )}
           </div>
           <p className="mt-3 text-xs leading-relaxed text-stone-400">
-            {user && isRound1Done
-              ? 'Interactive in-browser code editor testing algorithm efficiency (O(N) vs O(N²)) and architecture.'
-              : 'Unlocks after completing Round 1 Technical Viva. Live IDE with benchmark evaluation and test cases.'}
+            {isVivaOnly
+              ? 'Excluded because Viva only / no coding is active for this role or selection.'
+              : 'Interactive DSA and Web Development code editor (4 curated problems). Start directly when your JD includes coding or you choose coding practice.'}
           </p>
         </button>
       </div>
@@ -546,6 +655,25 @@ function ConfigureInterviewContent() {
           </Field>
         </div>
 
+        {/* Job Description */}
+        <div className="mt-6">
+          <Field
+            label="Job description"
+            hint="Optional — used to detect stated rounds (e.g. coding round or no coding)"
+            htmlFor="interview-job-description"
+          >
+            <Textarea
+              id="interview-job-description"
+              name="jobDescription"
+              rows={3}
+              value={jobDescription}
+              onChange={(event) => setJobDescription(event.target.value)}
+              placeholder="Paste the role description or stated interview rounds (e.g. 'no coding', 'live coding round', or 'system design + coding')."
+              className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+            />
+          </Field>
+        </div>
+
         {/* Custom Instructions */}
         <div className="mt-6">
           <Field label="Interviewer instructions" hint="Optional">
@@ -553,7 +681,7 @@ function ConfigureInterviewContent() {
               rows={4}
               value={customInstructions}
               onChange={(event) => setCustomInstructions(event.target.value)}
-              placeholder="e.g. Focus on concurrency tradeoffs, ask challenging follow-up questions, and evaluate scalability."
+              placeholder="e.g. Focus on role-specific scenarios, concrete examples, and clear trade-off reasoning."
               className="border-stone-800 bg-stone-900 text-stone-200 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
             />
           </Field>
@@ -565,7 +693,7 @@ function ConfigureInterviewContent() {
           </p>
         )}
 
-        {roundType !== 'round2' && livekitConfiguration.status !== 'ready' && (
+        {!isCodingOnly && livekitConfiguration.status !== 'ready' && (
           <div role="status" className="mt-5 flex items-start gap-2.5 rounded-xl border border-orange-900/40 bg-orange-950/30 px-3.5 py-3 text-xs text-orange-300">
             <Radio className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
             <p>
@@ -606,14 +734,24 @@ function ConfigureInterviewContent() {
               ) : null}
               {isLocked ? (
                 <>Start Interview</>
-              ) : roundType === 'round2' ? (
+              ) : isCodingOnly ? (
                 <>
                   <Code2 className="mr-2 h-4 w-4" />
-                  Launch coding IDE (Round 2)
+                  Launch coding IDE{!isRound1Done ? ' (Direct)' : ''}
+                </>
+              ) : isVivaOnly ? (
+                <>
+                  Begin viva (No coding)
+                  <ArrowRight className="ml-2 h-4 w-4" />
+                </>
+              ) : roundPlan.resolvedMode === 'viva_then_coding' ? (
+                <>
+                  Begin viva (Step 1 of 2)
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </>
               ) : (
                 <>
-                  Begin technical viva (Round 1)
+                  Begin interview
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </>
               )}

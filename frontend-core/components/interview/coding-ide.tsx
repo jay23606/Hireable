@@ -127,6 +127,9 @@ interface MonacoLike {
 
 interface CodingIDEProps {
   durationSeconds?: number;
+  directAccess?: boolean;
+  roundMode?: string;
+  jobDescription?: string;
 }
 
 interface CodingApiPayload {
@@ -207,7 +210,12 @@ function renderMarkdownContent(content: string) {
   );
 }
 
-export function CodingIDE({ durationSeconds = DEFAULT_CODING_DURATION_SECONDS }: CodingIDEProps) {
+export function CodingIDE({
+  durationSeconds = DEFAULT_CODING_DURATION_SECONDS,
+  directAccess = false,
+  roundMode,
+  jobDescription,
+}: CodingIDEProps) {
   const router = useRouter();
   const userId = useAuthStore((state) => state.user?.id);
   const scopeKey = userId || 'guest';
@@ -351,7 +359,12 @@ export function CodingIDE({ durationSeconds = DEFAULT_CODING_DURATION_SECONDS }:
       try {
         setIsLoadingQuestions(true);
         setQuestionsError(null);
-        const res = await fetch('/api/interview/coding', {
+        const query = new URLSearchParams();
+        if (directAccess) query.set('direct', '1');
+        if (roundMode) query.set('roundMode', roundMode);
+        if (jobDescription) query.set('jd', jobDescription.slice(0, 1500));
+        const suffix = query.toString() ? `?${query.toString()}` : '';
+        const res = await fetch(`/api/interview/coding${suffix}`, {
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -389,7 +402,7 @@ export function CodingIDE({ durationSeconds = DEFAULT_CODING_DURATION_SECONDS }:
       clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [scopeKey, durationSeconds, questionsReloadNonce]);
+  }, [scopeKey, durationSeconds, questionsReloadNonce, directAccess, roundMode, jobDescription]);
 
   const handleSelectProblem = (prob: ProblemSpec) => {
     if (activeProblem && isDirtyDraftRef.current) {
@@ -517,6 +530,9 @@ export function CodingIDE({ durationSeconds = DEFAULT_CODING_DURATION_SECONDS }:
           problem_id: currentProblem.id,
           language: currentLang,
           code: currentCode,
+          allow_direct: directAccess,
+          round_mode: roundMode,
+          job_description: jobDescription,
         }),
       });
 
@@ -626,6 +642,9 @@ export function CodingIDE({ durationSeconds = DEFAULT_CODING_DURATION_SECONDS }:
           problem_id: currentProblem.id,
           language: currentLang,
           code: currentCode,
+          allow_direct: directAccess,
+          round_mode: roundMode,
+          job_description: jobDescription,
         }),
       });
 

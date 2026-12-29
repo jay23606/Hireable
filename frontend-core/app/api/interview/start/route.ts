@@ -4,7 +4,17 @@ import { randomUUID } from 'crypto';
 
 import { createServerSessionClient } from '@/lib/supabase-session-server';
 import { createSupabaseServiceClient } from '@/lib/supabase-service-server';
-import type { Difficulty, ExperienceLevel, CompanyType } from '@/types';
+import {
+  normalizeRoundFormat,
+  resolveRoundFormatPlan,
+} from '@/lib/interview-config';
+import type {
+  CompanyType,
+  Difficulty,
+  ExperienceLevel,
+  InterviewQuestionCounts,
+  RoundFormat,
+} from '@/types';
 
 type InterviewMode = 'voice' | 'text';
 type InterviewProvider = 'cloud_api' | 'ollama_local';
@@ -23,9 +33,18 @@ interface SessionStartPayload {
   experienceLevel?: ExperienceLevel;
   companyType?: CompanyType;
   targetCompany?: string;
+  jobDescription?: string;
   customInstructions?: string;
   mode?: InterviewMode;
   provider?: InterviewProvider;
+  roundFormat?: RoundFormat;
+  includeCoding?: boolean;
+  questionCounts?: InterviewQuestionCounts;
+}
+
+function clampCount(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
 }
 
 function isValidLiveKitUrl(value: string): boolean {
@@ -84,6 +103,28 @@ export async function POST(request: NextRequest) {
 
     const mode = body.mode === 'text' ? 'text' : 'voice';
     const provider = body.provider === 'ollama_local' ? 'ollama_local' : 'cloud_api';
+    const targetCompany = typeof body.targetCompany === 'string' ? body.targetCompany.trim().slice(0, 120) : '';
+    const jobDescription = typeof body.jobDescription === 'string' ? body.jobDescription.trim().slice(0, 8000) : '';
+    const requestedRoundFormat = normalizeRoundFormat(body.roundFormat);
+    const roundPlan = resolveRoundFormatPlan({
+      targetRole,
+      roundFormat: requestedRoundFormat,
+      jobDescription,
+      durationMinutes,
+    });
+    const includeCoding =
+      typeof body.includeCoding === 'boolean'
+        ? body.includeCoding
+        : roundPlan.includeCoding;
+    const rawCounts =
+      typeof body.questionCounts === 'object' && body.questionCounts !== null
+        ? body.questionCounts
+        : {};
+    const questionCounts = {
+      technical: clampCount(rawCounts.technical, roundPlan.questionCounts.technical, 1, 12),
+      project: clampCount(rawCounts.project, roundPlan.questionCounts.project, 1, 3),
+      hr: clampCount(rawCounts.hr, roundPlan.questionCounts.hr, 1, 3),
+    };
 
     const adminClient = createSupabaseServiceClient();
 
@@ -143,10 +184,16 @@ export async function POST(request: NextRequest) {
       durationMinutes,
       difficulty,
       companyType: body.companyType || 'other',
-      targetCompany: body.targetCompany?.trim() || undefined,
+      targetCompany: targetCompany || undefined,
+      jobDescription: jobDescription || undefined,
       customInstructions: body.customInstructions?.trim() || undefined,
       mode,
       provider,
+      roundFormat: requestedRoundFormat,
+      resolvedRoundMode: roundPlan.resolvedMode,
+      includeCoding,
+      noCoding: !includeCoding && requestedRoundFormat === 'viva_only',
+      questionCounts,
     };
 
     const studentInfo = {
@@ -162,11 +209,17 @@ export async function POST(request: NextRequest) {
       interviewId,
       student: studentInfo,
       targetRole,
+      targetCompany: targetCompany || undefined,
+      jobDescription: jobDescription || undefined,
       focusAreas: focusTopics,
       difficulty,
       experienceLevel,
       durationMinutes,
       target_duration_minutes: durationMinutes,
+      roundFormat: requestedRoundFormat,
+      includeCoding,
+      noCoding: !includeCoding && requestedRoundFormat === 'viva_only',
+      questionCounts,
       config: sessionConfig,
       mode,
       provider,

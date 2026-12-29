@@ -60,6 +60,7 @@ def adapt_resume(resume: object | None) -> InterviewContext:
 
     source = _mapping(resume)
     student = _mapping(source.get("student"))
+    config = _mapping(source.get("config"))
     nested_resume = _mapping(source.get("resume"))
     resume_data = nested_resume or source
     job = _mapping(source.get("job"))
@@ -112,6 +113,20 @@ def adapt_resume(resume: object | None) -> InterviewContext:
         projects=projects,
         experience=experience,
         education=education,
+        target_company=_text(
+            source.get("targetCompany")
+            or source.get("target_company")
+            or config.get("targetCompany")
+            or config.get("target_company")
+            or job.get("company")
+        ),
+        job_description=_text(
+            source.get("jobDescription")
+            or source.get("job_description")
+            or config.get("jobDescription")
+            or config.get("job_description")
+            or job.get("description")
+        )[:8000],
     )
 
 
