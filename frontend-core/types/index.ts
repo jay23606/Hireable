@@ -352,12 +352,57 @@ export interface LiveKitQuestionPayload {
   totalQuestions: number;
 }
 
+export interface TranscriptAlternative {
+  text: string;
+  confidence?: number;
+}
+
+export type TranscriptCorrectionSource =
+  | 'candidate_clarification'
+  | 'interviewer_check'
+  | 'reviewer'
+  | 'system';
+
+export interface TranscriptCorrection {
+  originalText: string;
+  correctedText: string;
+  source: TranscriptCorrectionSource;
+  reason?: string;
+  verified?: boolean;
+}
+
+export type DisputedFactKind =
+  | 'number'
+  | 'inaudible'
+  | 'stt_mismatch'
+  | 'clarification_needed';
+
+export type DisputedFactResolution = 'deferred' | 'corrected' | 'confirmed';
+
+export interface DisputedFact {
+  claim: string;
+  kind: DisputedFactKind;
+  rawHeard?: string;
+  alternatives?: string[];
+  reason?: string;
+  resolution: DisputedFactResolution;
+}
+
 export interface LiveKitTranscriptPayload {
   id?: string;
   speaker: 'student' | 'interviewer';
   text: string;
   final?: boolean;
   timestamp: number;
+  rawSttText?: string;
+  correctedText?: string;
+  sttConfidence?: number;
+  sttAlternatives?: TranscriptAlternative[];
+  sttProvider?: string;
+  inaudible?: boolean;
+  correction?: TranscriptCorrection;
+  disputedFacts?: DisputedFact[];
+  markingDeferred?: boolean;
 }
 
 export interface LiveKitCategoryScore {
@@ -366,6 +411,8 @@ export interface LiveKitCategoryScore {
   benchmark: number;
   strengths: string[];
   critiques: string[];
+  inferences?: string[];
+  deferredFacts?: DisputedFact[];
 }
 
 export interface LiveKitSuggestedFix {
@@ -386,6 +433,9 @@ export interface LiveKitResultsPayload {
   rubricVersion?: string;
   isProvisional?: boolean;
   transcript?: LiveKitTranscriptEntry[];
+  disputedFacts?: DisputedFact[];
+  markingDeferred?: boolean;
+  deferredTurnIds?: number[];
 }
 
 export interface LiveKitErrorPayload {
@@ -416,4 +466,13 @@ export interface LiveKitTranscriptEntry {
   text: string;
   final?: boolean;
   timestamp: number;
+  rawSttText?: string;
+  correctedText?: string;
+  sttConfidence?: number;
+  sttAlternatives?: TranscriptAlternative[];
+  sttProvider?: string;
+  inaudible?: boolean;
+  correction?: TranscriptCorrection;
+  disputedFacts?: DisputedFact[];
+  markingDeferred?: boolean;
 }

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 CONTRACT_VERSION = "v0"
 
@@ -53,6 +53,40 @@ class SessionConfig(BaseModel):
         return 1 + self.project_deep_dive_count + self.technical_question_count + self.hr_question_count
 
 
+class TranscriptAlternative(BaseModel):
+    """Alternative STT hypothesis retained alongside the primary transcript text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class TranscriptCorrection(BaseModel):
+    """Explicit clarification or correction applied separately from raw STT output."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    original_text: str
+    corrected_text: str
+    source: Literal["candidate_clarification", "interviewer_check", "reviewer", "system"]
+    reason: str | None = None
+    verified: bool = False
+
+
+class DisputedFact(BaseModel):
+    """Fact whose marking must be tracked separately or deferred due to STT uncertainty."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    claim: str
+    kind: Literal["number", "inaudible", "stt_mismatch", "clarification_needed"]
+    raw_heard: str | None = None
+    alternatives: list[str] = Field(default_factory=list)
+    reason: str = ""
+    resolution: Literal["deferred", "corrected", "confirmed"] = "deferred"
+
+
 class TranscriptTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -60,6 +94,44 @@ class TranscriptTurn(BaseModel):
     text: str
     timestamp_sec: float | None = Field(default=None, ge=0)
     turn_id: int | None = None
+    raw_stt_text: str | None = None
+    corrected_text: str | None = None
+    stt_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    stt_alternatives: list[TranscriptAlternative] = Field(default_factory=list)
+    stt_provider: str | None = None
+    inaudible: bool = False
+    correction: TranscriptCorrection | None = None
+    disputed_facts: list[DisputedFact] = Field(default_factory=list)
+    marking_deferred: bool = False
+
+    def resolved_text(self) -> str:
+        """Return verified clarified/corrected wording when present, otherwise turn text."""
+        if self.correction and self.correction.verified and self.correction.corrected_text.strip():
+            return self.correction.corrected_text
+        if self.corrected_text and self.corrected_text.strip():
+            return self.corrected_text
+        return self.text
+
+    @model_serializer(mode="wrap")
+    def _serialize_compact_provenance(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        data: dict[str, object] = handler(self)
+        # Preserve legacy 4-key shape unless STT provenance fields are actually populated.
+        optional_fields = (
+            "raw_stt_text",
+            "corrected_text",
+            "stt_confidence",
+            "stt_alternatives",
+            "stt_provider",
+            "inaudible",
+            "correction",
+            "disputed_facts",
+            "marking_deferred",
+        )
+        for field in optional_fields:
+            value = data.get(field)
+            if value is None or value == [] or value is False:
+                data.pop(field, None)
+        return data
 
 
 class DimensionScore(BaseModel):
@@ -70,6 +142,8 @@ class DimensionScore(BaseModel):
     strengths: list[str] = Field(default_factory=list)
     improvement_areas: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
+    inferences: list[str] = Field(default_factory=list)
+    deferred_facts: list[DisputedFact] = Field(default_factory=list)
 
 
 class InterviewResult(BaseModel):
@@ -90,6 +164,9 @@ class InterviewResult(BaseModel):
     is_provisional: bool = False
     is_abandoned: bool = False
     session_status: str = "completed"
+    disputed_facts: list[DisputedFact] = Field(default_factory=list)
+    marking_deferred: bool = False
+    deferred_turn_ids: list[int] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def require_scoring_dimensions(self) -> InterviewResult:
