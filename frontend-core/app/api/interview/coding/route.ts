@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getOptionalInterviewBaseUrl, serviceRequest } from '@/lib/backend-services';
 import { execFileSync } from 'child_process';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import vm from 'vm';
 import ts from 'typescript';
 import { createServerSessionClient } from '@/lib/supabase-session-server';
 import { createSupabaseServiceClient } from '@/lib/supabase-service-server';
 import { isInterviewSessionCompleted } from '@/lib/interview-history';
+import { isValidCodingSessionId } from '@/lib/coding-ide';
 import {
   FALLBACK_CODING_PROBLEMS,
   type CodingProblemSpec,
@@ -15,8 +16,23 @@ import {
 
 export const runtime = 'nodejs';
 
+interface CodingSubmissionSnapshot {
+  problem_id: string;
+  problem_title: string;
+  language: string;
+  code: string;
+  overall_score: number;
+  passed_tests: unknown;
+  total_tests: unknown;
+  follow_up_answer: string | null;
+  test_cases: unknown[];
+  result: Record<string, unknown>;
+  submitted_at: string;
+}
+
 interface PersistCodingAssessmentInput {
   userId: string;
+  sessionId?: string;
   problem: CodingProblemSpec;
   language: string;
   code: string;
@@ -33,6 +49,48 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function deriveCodingInterviewId(userId: string, sessionId: string): string {
+  const digest = createHash('sha256')
+    .update(`${userId}:${sessionId}`)
+    .digest('hex')
+    .slice(0, 24);
+  return `coding_${digest}`;
+}
+
+function readExistingSubmissions(vivaScores: unknown): Record<string, CodingSubmissionSnapshot> {
+  if (!isRecord(vivaScores) || !isRecord(vivaScores.submissions)) return {};
+  const out: Record<string, CodingSubmissionSnapshot> = {};
+  for (const [problemId, value] of Object.entries(vivaScores.submissions)) {
+    if (!isRecord(value)) continue;
+    const rawScore = value.overall_score;
+    const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : 0;
+    out[problemId] = {
+      problem_id: typeof value.problem_id === 'string' ? value.problem_id : problemId,
+      problem_title: typeof value.problem_title === 'string' ? value.problem_title : problemId,
+      language: typeof value.language === 'string' ? value.language : 'javascript',
+      code: typeof value.code === 'string' ? value.code : '',
+      overall_score: score,
+      passed_tests: value.passed_tests,
+      total_tests: value.total_tests,
+      follow_up_answer: typeof value.follow_up_answer === 'string' ? value.follow_up_answer : null,
+      test_cases: Array.isArray(value.test_cases) ? value.test_cases : [],
+      result: isRecord(value.result) ? value.result : {},
+      submitted_at: typeof value.submitted_at === 'string' ? value.submitted_at : new Date().toISOString(),
+    };
+  }
+  return out;
+}
+
+function formatSessionCodeHistory(submissions: Record<string, CodingSubmissionSnapshot>): string {
+  const entries = Object.values(submissions);
+  if (entries.length === 1) {
+    return entries[0].code;
+  }
+  return entries
+    .map((entry) => `// Problem: ${entry.problem_id} (${entry.language})\n${entry.code}`)
+    .join('\n\n');
+}
+
 async function persistCodingAssessment(input: PersistCodingAssessmentInput): Promise<string> {
   const admin = createSupabaseServiceClient();
   const { data: profile, error: profileError } = await admin
@@ -43,10 +101,57 @@ async function persistCodingAssessment(input: PersistCodingAssessmentInput): Pro
 
   if (profileError) throw new Error(`Unable to load coding candidate profile: ${profileError.message}`);
 
-  const interviewId = `coding_${randomUUID()}`;
-  const score = typeof input.result.overall_score === 'number' ? input.result.overall_score : 0;
+  const interviewId = input.sessionId
+    ? deriveCodingInterviewId(input.userId, input.sessionId)
+    : `coding_${randomUUID()}`;
+  const rawScore = input.result.overall_score;
+  const problemScore = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : 0;
+  const submittedAt = new Date().toISOString();
+
+  let existingSubmissions: Record<string, CodingSubmissionSnapshot> = {};
+  if (input.sessionId) {
+    const { data: existingSession, error: existingError } = await admin
+      .from('interview_sessions')
+      .select('id, user_id, viva_scores')
+      .eq('id', interviewId)
+      .maybeSingle();
+
+    if (existingError) {
+      throw new Error(`Unable to load existing coding session: ${existingError.message}`);
+    }
+    if (existingSession && existingSession.user_id && existingSession.user_id !== input.userId) {
+      throw new Error('Coding session ownership mismatch.');
+    }
+    existingSubmissions = readExistingSubmissions(existingSession?.viva_scores);
+  }
+
+  const mergedSubmissions: Record<string, CodingSubmissionSnapshot> = {
+    ...existingSubmissions,
+    [input.problem.id]: {
+      problem_id: input.problem.id,
+      problem_title: input.problem.title,
+      language: input.language,
+      code: input.code,
+      overall_score: problemScore,
+      passed_tests: input.result.passed_tests,
+      total_tests: input.result.total_tests,
+      follow_up_answer: input.followUpAnswer || null,
+      test_cases: input.testCases,
+      result: input.result,
+      submitted_at: submittedAt,
+    },
+  };
+
+  const submissionScores = Object.values(mergedSubmissions)
+    .map((entry) => entry.overall_score)
+    .filter((value): value is number => Number.isFinite(value));
+  const sessionScore = submissionScores.length > 0
+    ? Math.round(submissionScores.reduce((sum, value) => sum + value, 0) / submissionScores.length)
+    : problemScore;
+
   const vivaScores = {
-    overall_score: score,
+    overall_score: sessionScore,
+    ide_score: sessionScore,
     passed_tests: input.result.passed_tests,
     total_tests: input.result.total_tests,
     estimated_time_complexity: input.result.estimated_time_complexity,
@@ -58,9 +163,10 @@ async function persistCodingAssessment(input: PersistCodingAssessmentInput): Pro
     improvement_areas: input.result.improvement_areas,
     follow_up_answer: input.followUpAnswer || null,
     test_cases: input.testCases,
+    submissions: mergedSubmissions,
   };
 
-  const { error } = await admin.from('interview_sessions').insert({
+  const { error } = await admin.from('interview_sessions').upsert({
     id: interviewId,
     user_id: input.userId,
     student_id: input.userId,
@@ -69,13 +175,16 @@ async function persistCodingAssessment(input: PersistCodingAssessmentInput): Pro
     config: {
       type: 'coding',
       round: 2,
+      session_id: input.sessionId || null,
       problem_id: input.problem.id,
+      problem_ids: Object.keys(mergedSubmissions),
       language: input.language,
     },
     room_metadata: {},
     status: 'completed',
     result: {
-      interview_score: score,
+      interview_score: sessionScore,
+      ide_score: sessionScore,
       transcript: [],
       coding_result: input.result,
       summary: input.result.code_quality_feedback || 'Round 2 coding evaluation completed.',
@@ -83,16 +192,16 @@ async function persistCodingAssessment(input: PersistCodingAssessmentInput): Pro
       improvement_areas: input.result.improvement_areas || [],
     },
     transcript: [],
-    code_history: input.code,
+    code_history: formatSessionCodeHistory(mergedSubmissions),
     viva_scores: vivaScores,
-    completed_at: new Date().toISOString(),
-  });
+    completed_at: submittedAt,
+  }, { onConflict: 'id' });
 
   if (error) throw new Error(`Unable to persist coding assessment: ${error.message}`);
 
   // PHASE 3: MASTER SCORE RECALCULATION
   try {
-    const ideScore = Math.round(score);
+    const ideScore = Math.round(sessionScore);
     let vivaScore: number | null = null;
 
     // Fetch latest completed Viva (Round 1) session
@@ -1266,6 +1375,11 @@ export async function POST(req: Request): Promise<NextResponse> {
   const language = optionalString(rawBody.language);
   const code = optionalString(rawBody.code);
   const follow_up_answer = optionalString(rawBody.follow_up_answer);
+  const rawSessionId = rawBody.session_id;
+  if (rawSessionId !== undefined && rawSessionId !== null && rawSessionId !== '' && !isValidCodingSessionId(rawSessionId)) {
+    return NextResponse.json({ error: 'Invalid session_id.' }, { status: 400 });
+  }
+  const sessionId = isValidCodingSessionId(rawSessionId) ? rawSessionId : undefined;
 
   const problem = FALLBACK_CODING_PROBLEMS.find((candidate) => candidate.id === problem_id);
   if (!problem) {
@@ -1284,6 +1398,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     if (action === 'run') return null;
     return persistCodingAssessment({
       userId: authData.user.id,
+      sessionId,
       problem,
       language: lang,
       code: cleanedCode,
