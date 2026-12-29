@@ -26,10 +26,15 @@ import {
   readInterviewStringArray,
   type InterviewTranscriptTurn,
 } from '@/lib/interview-history';
+import {
+  buildInterviewSetupHref,
+  extractInterviewSetupDraft,
+} from '@/lib/interview-config';
 
 interface LiveKitHistoryEntry {
   id: string;
   target_role?: string;
+  job_id?: string | null;
   status: string;
   completed_at: string | null;
   started_at: string | null;
@@ -48,6 +53,8 @@ interface LiveKitHistoryEntry {
 interface HistoryEntry {
   id: string;
   targetRole: string;
+  jobId: string | null;
+  config: Record<string, unknown>;
   type: string;
   status: string;
   completedAt: string | null;
@@ -170,6 +177,8 @@ function toHistoryEntry(session: LiveKitHistoryEntry): HistoryEntry {
   return {
     id: session.id,
     targetRole: session.target_role || 'Software Engineer',
+    jobId: readString(session.job_id),
+    config,
     type: readString(config.type) ?? 'live_audio',
     status: completed ? 'completed' : session.status,
     completedAt: session.completed_at,
@@ -412,14 +421,37 @@ export default function InterviewHistoryPage() {
                   </div>
 
                   {entry.status === 'completed' ? (
-                    <Link href={`/dashboard/interview/results/${entry.id}`}>
-                      <Button variant="outline" size="sm" className="rounded-lg border-stone-700 bg-stone-800 text-xs font-medium text-stone-200 transition-colors hover:border-[#D93829] hover:bg-stone-700 hover:text-white">
-                        Full results
-                        <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                      </Button>
-                    </Link>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <Link
+                        href={buildInterviewSetupHref(
+                          extractInterviewSetupDraft({
+                            targetRole: entry.targetRole,
+                            jobId: entry.jobId,
+                            config: entry.config,
+                          }),
+                        )}
+                      >
+                        <Button variant="ghost" size="sm" className="rounded-lg text-xs text-stone-300 transition-colors hover:bg-stone-800 hover:text-white">
+                          Practice again
+                        </Button>
+                      </Link>
+                      <Link href={`/dashboard/interview/results/${entry.id}`}>
+                        <Button variant="outline" size="sm" className="rounded-lg border-stone-700 bg-stone-800 text-xs font-medium text-stone-200 transition-colors hover:border-[#D93829] hover:bg-stone-700 hover:text-white">
+                          Full results
+                          <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                        </Button>
+                      </Link>
+                    </div>
                   ) : (
-                    <Link href="/dashboard/interview">
+                    <Link
+                      href={buildInterviewSetupHref(
+                        extractInterviewSetupDraft({
+                          targetRole: entry.targetRole,
+                          jobId: entry.jobId,
+                          config: entry.config,
+                        }),
+                      )}
+                    >
                       <Button variant="ghost" size="sm" className="rounded-lg text-xs text-stone-400 transition-colors hover:bg-stone-800 hover:text-stone-200">
                         Start a new viva
                       </Button>

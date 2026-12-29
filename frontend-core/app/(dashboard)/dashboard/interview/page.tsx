@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState, Suspense } from 'react';
+import React, { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, Building2, Check, Cloud, Code2, Cpu, Loader2, Lock, MessageSquare, Mic2, Plus, Radio, X } from 'lucide-react';
@@ -18,7 +18,9 @@ import {
   getLiveKitClientConfiguration,
 } from '@/lib/livekit-session';
 import {
+  extractInterviewSetupDraft,
   normalizeRoundFormat,
+  resolveInitialInterviewSetup,
   resolveInterviewFocusTopics,
   resolveRoundFormatPlan,
 } from '@/lib/interview-config';
@@ -64,11 +66,19 @@ function ConfigureInterviewContent() {
   const searchParams = useSearchParams();
   const queryRole = searchParams.get('role');
   const queryCompany = searchParams.get('company');
+  const queryCompanyType = searchParams.get('companyType');
+  const queryExperienceLevel = searchParams.get('experienceLevel');
+  const queryDifficulty = searchParams.get('difficulty');
+  const queryDuration = searchParams.get('duration');
+  const queryCustomInstructions = searchParams.get('customInstructions');
   const querySkills = searchParams.get('skills');
   const queryJobId = searchParams.get('jobId');
   const queryJd = searchParams.get('jd');
   const queryRound = searchParams.get('round');
   const queryNoCoding = searchParams.get('noCoding');
+  const queryMode = searchParams.get('mode');
+  const queryProvider = searchParams.get('provider');
+  const queryKey = searchParams.toString();
 
   const user = useAuthStore((state) => state.user);
   const profile = useProfileStore((state) => state.profile);
@@ -98,9 +108,14 @@ function ConfigureInterviewContent() {
   const [companyType, setCompanyType] = useState<CompanyType>('other');
   const [targetCompany, setTargetCompany] = useState(queryCompany || '');
   const [jobDescription, setJobDescription] = useState(queryJd || '');
-  const [customInstructions, setCustomInstructions] = useState('');
+  const [customInstructions, setCustomInstructions] = useState(queryCustomInstructions || '');
+  const [jobId, setJobId] = useState(queryJobId || '');
   const [isLaunchingRound2, setIsLaunchingRound2] = useState(false);
+  const [readyToPersistKey, setReadyToPersistKey] = useState<string | null>(null);
+  const initializedQueryKeyRef = useRef<string | null>(null);
   const livekitConfiguration = getLiveKitClientConfiguration();
+
+  const effectiveCompany = targetCompany.trim();
 
   const roundPlan = resolveRoundFormatPlan({
     targetRole: targetRole.trim() || queryRole || '',
@@ -123,29 +138,144 @@ function ConfigureInterviewContent() {
   }, [hydrateProfile, user?.id]);
 
   useEffect(() => {
-    if (queryRole) {
-      setTargetRole(queryRole);
-    } else if (profile?.targetRole) {
-      setTargetRole((current) => current || profile.targetRole || '');
-    }
+    if (initializedQueryKeyRef.current === queryKey) return;
+    initializedQueryKeyRef.current = queryKey;
 
-    if (queryCompany) {
-      setTargetCompany(queryCompany);
-    }
+    const store = useLiveKitInterviewStore.getState();
+    store.hydrate();
+    const hydratedState = useLiveKitInterviewStore.getState();
+    const queryDraft = extractInterviewSetupDraft({
+      targetRole: queryRole,
+      jobId: queryJobId,
+      config: {
+        targetCompany: queryCompany ?? undefined,
+        companyType: queryCompanyType ?? undefined,
+        experienceLevel: queryExperienceLevel ?? undefined,
+        difficulty: queryDifficulty ?? undefined,
+        durationMinutes: queryDuration ?? undefined,
+        customInstructions: queryCustomInstructions ?? undefined,
+        jobDescription: queryJd ?? undefined,
+        topics: querySkills ?? undefined,
+        mode: queryMode ?? undefined,
+        provider: queryProvider ?? undefined,
+        roundFormat: queryNoCoding === '1' || queryNoCoding === 'true'
+          ? 'viva_only'
+          : (queryRound ?? undefined),
+      },
+    });
+    const lastSession = hydratedState.currentInterview;
+    const lastSessionDraft = lastSession
+      ? extractInterviewSetupDraft({
+          targetRole: lastSession.targetRole,
+          jobId: lastSession.jobId,
+          config: {
+            targetCompany: lastSession.targetCompany,
+            companyType: lastSession.companyType,
+            experienceLevel: lastSession.experienceLevel,
+            difficulty: lastSession.difficulty,
+            durationMinutes: lastSession.durationMinutes,
+            customInstructions: lastSession.customInstructions,
+            jobDescription: lastSession.jobDescription,
+            topics: lastSession.topics,
+            mode: lastSession.mode,
+            provider: lastSession.provider,
+            roundFormat: lastSession.roundFormat,
+          },
+        })
+      : null;
 
-    if (queryJd) {
-      setJobDescription(queryJd);
-    }
+    const resolved = resolveInitialInterviewSetup({
+      queryKey,
+      queryDraft,
+      storedDraft: hydratedState.setupDraft,
+      lastSessionDraft,
+      profileDefaults: {
+        targetRole: profile?.targetRole,
+        skills: profile?.skills,
+      },
+    });
 
-    if (querySkills) {
-      const parsed = querySkills.split(',').map((s) => s.trim()).filter(Boolean);
-      if (parsed.length > 0) {
-        setTopics(parsed.slice(0, 6));
-      }
-    } else if (profile?.skills?.length) {
-      setTopics((current) => (current.length === 0 ? profile.skills.slice(0, 6) : current));
+    if (resolved.targetRole !== undefined) setTargetRole(resolved.targetRole);
+    if (resolved.targetCompany !== undefined) setTargetCompany(resolved.targetCompany);
+    if (resolved.companyType) setCompanyType(resolved.companyType);
+    if (resolved.experienceLevel) setExperienceLevel(resolved.experienceLevel);
+    if (resolved.difficulty) setDifficulty(resolved.difficulty);
+    if (resolved.durationMinutes) setDurationMinutes(resolved.durationMinutes);
+    if (resolved.customInstructions !== undefined) setCustomInstructions(resolved.customInstructions);
+    if (resolved.jobDescription !== undefined) setJobDescription(resolved.jobDescription);
+    if (resolved.jobId !== undefined) setJobId(resolved.jobId);
+    if (resolved.topics && resolved.topics.length > 0) setTopics(resolved.topics.slice(0, 6));
+    if (resolved.mode) setMode(resolved.mode);
+    if (resolved.provider) setProvider(resolved.provider);
+    if (resolved.roundFormat) setRoundFormat(resolved.roundFormat);
+    setReadyToPersistKey(queryKey);
+  }, [
+    queryKey,
+    queryRole,
+    queryCompany,
+    queryCompanyType,
+    queryExperienceLevel,
+    queryDifficulty,
+    queryDuration,
+    queryCustomInstructions,
+    querySkills,
+    queryJobId,
+    queryJd,
+    queryRound,
+    queryNoCoding,
+    queryMode,
+    queryProvider,
+    profile?.targetRole,
+    profile?.skills,
+  ]);
+
+  useEffect(() => {
+    if (readyToPersistKey !== queryKey) return;
+    if (!targetRole && profile?.targetRole) {
+      setTargetRole(profile.targetRole);
     }
-  }, [queryRole, queryCompany, queryJd, querySkills, profile?.targetRole, profile?.skills]);
+    if (topics.length === 0 && profile?.skills?.length) {
+      setTopics(profile.skills.slice(0, 6));
+    }
+    // Only fill empty defaults once profile hydrates
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.targetRole, profile?.skills, readyToPersistKey]);
+
+  useEffect(() => {
+    if (readyToPersistKey !== queryKey) return;
+    useLiveKitInterviewStore.getState().saveSetupDraft({
+      sourceQueryKey: queryKey,
+      targetRole: targetRole.trim() || undefined,
+      targetCompany: targetCompany.trim() || undefined,
+      companyType,
+      experienceLevel,
+      difficulty,
+      durationMinutes: durationMinutes === 20 ? 20 : 15,
+      customInstructions: customInstructions.trim() || undefined,
+      jobDescription: jobDescription.trim() || undefined,
+      jobId: jobId.trim() || undefined,
+      topics: topics.length > 0 ? topics : undefined,
+      mode,
+      provider,
+      roundFormat,
+    });
+  }, [
+    readyToPersistKey,
+    queryKey,
+    targetRole,
+    targetCompany,
+    companyType,
+    experienceLevel,
+    difficulty,
+    durationMinutes,
+    customInstructions,
+    jobDescription,
+    jobId,
+    topics,
+    mode,
+    provider,
+    roundFormat,
+  ]);
 
   const addTopic = () => {
     const topic = topicInput.trim();
@@ -199,22 +329,45 @@ function ConfigureInterviewContent() {
     }
 
     const focusTopics = resolveInterviewFocusTopics(normalizedTargetRole, topics);
+    const normalizedDuration: 15 | 20 = durationMinutes === 20 ? 20 : 15;
+    const normalizedCompany = targetCompany.trim() || undefined;
+    const normalizedJd = jobDescription.trim() || undefined;
+    const normalizedInstructions = customInstructions.trim() || undefined;
+    const normalizedJobId = jobId.trim() || undefined;
+
+    useLiveKitInterviewStore.getState().saveSetupDraft({
+      sourceQueryKey: queryKey,
+      targetRole: normalizedTargetRole,
+      targetCompany: normalizedCompany,
+      companyType,
+      experienceLevel,
+      difficulty,
+      durationMinutes: normalizedDuration,
+      customInstructions: normalizedInstructions,
+      jobDescription: normalizedJd,
+      jobId: normalizedJobId,
+      topics: focusTopics,
+      mode,
+      provider,
+      roundFormat,
+    });
+
     setCreating(true);
     setCreateError(null);
     try {
       const request: LiveKitSessionRequest = {
         studentId: user.id,
         targetRole: normalizedTargetRole,
-        jobId: queryJobId || undefined,
+        jobId: normalizedJobId,
         topics: focusTopics,
         focusAreas: focusTopics,
         difficulty,
-        durationMinutes,
+        durationMinutes: normalizedDuration,
         experienceLevel,
         companyType,
-        targetCompany: targetCompany.trim() || undefined,
-        jobDescription: jobDescription.trim() || undefined,
-        customInstructions: customInstructions.trim() || undefined,
+        targetCompany: normalizedCompany,
+        jobDescription: normalizedJd,
+        customInstructions: normalizedInstructions,
         mode,
         provider,
         roundFormat,
@@ -229,10 +382,21 @@ function ConfigureInterviewContent() {
         normalizedTargetRole,
         session.serverUrl,
         session.token,
-        durationMinutes,
+        normalizedDuration,
         focusTopics,
         mode,
-        provider
+        provider,
+        {
+          targetCompany: normalizedCompany,
+          companyType,
+          experienceLevel,
+          difficulty,
+          customInstructions: normalizedInstructions,
+          jobDescription: normalizedJd,
+          jobId: normalizedJobId,
+          roundFormat,
+          includeCoding: roundPlan.includeCoding,
+        }
       );
       router.push(`/dashboard/interview/session/${session.interviewId}?mode=${mode}&provider=${provider}`);
     } catch (error) {
@@ -262,7 +426,7 @@ function ConfigureInterviewContent() {
         }
       />
 
-      {queryCompany && (
+      {effectiveCompany && (
         <div className="flex items-center justify-between rounded-2xl border border-[#D93829]/40 bg-[#D93829]/10 p-5">
           <div className="flex items-center gap-3.5">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#D93829]/20 text-red-400">
@@ -270,10 +434,10 @@ function ConfigureInterviewContent() {
             </span>
             <div>
               <p className="text-sm font-semibold text-stone-100">
-                Practice setup for {queryCompany}
+                Practice setup for {effectiveCompany}
               </p>
               <p className="text-xs text-stone-400">
-                Role reference: <span className="font-medium text-stone-200">{queryRole || targetRole || 'Target role'}</span>. No verified interview-stage process is stored for this company—paste the job description or pick your round format below.
+                Role reference: <span className="font-medium text-stone-200">{targetRole.trim() || queryRole || 'Target role'}</span>. No verified interview-stage process is stored for this company—paste the job description or pick your round format below.
               </p>
             </div>
           </div>

@@ -2,10 +2,18 @@
 
 import { create } from 'zustand';
 import type {
+  CompanyType,
+  Difficulty,
+  ExperienceLevel,
   LiveKitResultsPayload,
   LiveKitTranscriptEntry,
   LiveKitQuestionPayload,
+  RoundFormat,
 } from '@/types';
+import {
+  INTERVIEW_SETUP_DRAFT_KEY,
+  type InterviewSetupDraft,
+} from '@/lib/interview-config';
 import { loadFromStorage, saveToStorage } from '@/lib/storage';
 
 export type LiveKitInterviewStatus =
@@ -18,7 +26,19 @@ export type LiveKitInterviewStatus =
   | 'abandoned'
   | 'error';
 
-export interface LiveKitInterviewRecord {
+export interface InterviewSetupMetadata {
+  targetCompany?: string;
+  companyType?: CompanyType;
+  experienceLevel?: ExperienceLevel;
+  difficulty?: Difficulty;
+  customInstructions?: string;
+  jobDescription?: string;
+  jobId?: string;
+  roundFormat?: RoundFormat;
+  includeCoding?: boolean;
+}
+
+export interface LiveKitInterviewRecord extends InterviewSetupMetadata {
   interviewId: string;
   roomName: string;
   targetRole: string;
@@ -40,6 +60,7 @@ export interface LiveKitInterviewRecord {
 
 interface LiveKitInterviewState {
   currentInterview: LiveKitInterviewRecord | null;
+  setupDraft: InterviewSetupDraft | null;
   isHydrated: boolean;
   isCreating: boolean;
   createError: string | null;
@@ -53,8 +74,11 @@ interface LiveKitInterviewState {
     durationMinutes: number,
     topics?: string[],
     mode?: 'voice' | 'text',
-    provider?: 'cloud_api' | 'ollama_local'
+    provider?: 'cloud_api' | 'ollama_local',
+    metadata?: InterviewSetupMetadata
   ) => void;
+  saveSetupDraft: (draft: InterviewSetupDraft) => void;
+  clearSetupDraft: () => void;
   setCreating: (creating: boolean) => void;
   setCreateError: (error: string | null) => void;
   updateCurrentQuestion: (question: LiveKitQuestionPayload | null) => void;
@@ -92,12 +116,14 @@ function loadStored(): LiveKitInterviewRecord | null {
 
 export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get) => ({
   currentInterview: null,
+  setupDraft: null,
   isHydrated: false,
   isCreating: false,
   createError: null,
 
   hydrate: () => {
     const stored = loadStored();
+    const setupDraft = loadFromStorage<InterviewSetupDraft | null>(INTERVIEW_SETUP_DRAFT_KEY, null);
     if (stored && (stored.status === 'active' || stored.status === 'connecting' || stored.status === 'paused')) {
       // Preserve in-progress session state for reconnect/resume while keeping access tokens out of localStorage
       set({
@@ -106,11 +132,22 @@ export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get)
           status: stored.status === 'active' ? 'paused' : stored.status,
           token: '',
         },
+        setupDraft,
         isHydrated: true,
       });
     } else {
-      set({ currentInterview: stored, isHydrated: true });
+      set({ currentInterview: stored, setupDraft, isHydrated: true });
     }
+  },
+
+  saveSetupDraft: (draft: InterviewSetupDraft) => {
+    saveToStorage(INTERVIEW_SETUP_DRAFT_KEY, draft);
+    set({ setupDraft: draft });
+  },
+
+  clearSetupDraft: () => {
+    saveToStorage(INTERVIEW_SETUP_DRAFT_KEY, null);
+    set({ setupDraft: null });
   },
 
   setCreating: (creating: boolean) => set({ isCreating: creating }),
@@ -125,7 +162,8 @@ export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get)
     durationMinutes: number,
     topics?: string[],
     mode?: 'voice' | 'text',
-    provider?: 'cloud_api' | 'ollama_local'
+    provider?: 'cloud_api' | 'ollama_local',
+    metadata?: InterviewSetupMetadata
   ) => {
     const record: LiveKitInterviewRecord = {
       interviewId,
@@ -137,6 +175,15 @@ export const useLiveKitInterviewStore = create<LiveKitInterviewState>((set, get)
       token,
       mode: mode || 'voice',
       provider: provider || 'cloud_api',
+      targetCompany: metadata?.targetCompany,
+      companyType: metadata?.companyType,
+      experienceLevel: metadata?.experienceLevel,
+      difficulty: metadata?.difficulty,
+      customInstructions: metadata?.customInstructions,
+      jobDescription: metadata?.jobDescription,
+      jobId: metadata?.jobId,
+      roundFormat: metadata?.roundFormat,
+      includeCoding: metadata?.includeCoding,
       status: 'connecting',
       currentQuestion: null,
       transcripts: [],

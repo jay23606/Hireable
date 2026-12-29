@@ -336,8 +336,8 @@ Deno.serve(async (req: Request) => {
 
       if (job) {
         jobInfo = {
-          title: job.title || body.targetRole,
-          company: job.company || body.targetCompany || "Target Company",
+          title: body.targetRole || job.title || "Target Role",
+          company: body.targetCompany || job.company || "Target Company",
           minimumThresholdScore: 70,
         };
       }

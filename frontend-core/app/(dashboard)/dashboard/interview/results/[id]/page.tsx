@@ -47,7 +47,11 @@ import { format } from 'date-fns';
 import type { LiveKitResultsPayload } from '@/types';
 import { normalizeInterviewResult } from '@/lib/interview-result-adapter';
 import { normalizeInterviewTranscript } from '@/lib/interview-history';
-import { shouldShowCodingFollowUp } from '@/lib/interview-config';
+import {
+  buildInterviewSetupHref,
+  extractInterviewSetupDraft,
+  shouldShowCodingFollowUp,
+} from '@/lib/interview-config';
 import { InterviewAuditPlayer } from '@/components/interview/interview-audit-player';
 import ResultsPracticeCard from '@/components/constructed/ResultsPracticeCard';
 import { selectPracticeTopic } from '@/lib/constructed/practice-topic';
@@ -64,6 +68,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [codeHistory, setCodeHistory] = useState<string | null>(null);
   const [sessionTargetRole, setSessionTargetRole] = useState<string>('');
+  const [sessionJobId, setSessionJobId] = useState<string>('');
   const [sessionConfig, setSessionConfig] = useState<Record<string, unknown> | null>(null);
 
   const isLiveKitId = id.startsWith('intv_') || id.startsWith('coding_');
@@ -118,13 +123,16 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
       try {
         const { data } = await supabase
           .from('interview_sessions')
-          .select('result, target_role, completed_at, audio_url, transcript, code_history, config')
+          .select('result, target_role, completed_at, audio_url, transcript, code_history, config, job_id')
           .eq('id', id)
           .maybeSingle();
 
         if (data) {
           if (typeof data.target_role === 'string' && data.target_role.trim()) {
             setSessionTargetRole(data.target_role);
+          }
+          if (typeof data.job_id === 'string' && data.job_id.trim()) {
+            setSessionJobId(data.job_id);
           }
           if (data.config && typeof data.config === 'object' && !Array.isArray(data.config)) {
             setSessionConfig(data.config as Record<string, unknown>);
@@ -193,6 +201,28 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
   }, [isLiveKitId, isHydrated, session, router, id]);
 
   if (isLiveKitId) {
+    const matchedCurrent =
+      liveKitStore.currentInterview?.interviewId === id
+        ? liveKitStore.currentInterview
+        : null;
+    const mergedLiveConfig: Record<string, unknown> = {
+      ...(matchedCurrent
+        ? {
+            targetCompany: matchedCurrent.targetCompany,
+            companyType: matchedCurrent.companyType,
+            experienceLevel: matchedCurrent.experienceLevel,
+            difficulty: matchedCurrent.difficulty,
+            durationMinutes: matchedCurrent.durationMinutes,
+            customInstructions: matchedCurrent.customInstructions,
+            jobDescription: matchedCurrent.jobDescription,
+            topics: matchedCurrent.topics,
+            mode: matchedCurrent.mode,
+            provider: matchedCurrent.provider,
+            roundFormat: matchedCurrent.roundFormat,
+          }
+        : {}),
+      ...(sessionConfig ?? {}),
+    };
     return (
       <LiveKitResultsView
         id={id}
@@ -200,8 +230,9 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
         loading={liveKitLoading}
         audioUrl={audioUrl}
         codeHistory={codeHistory}
-        targetRole={sessionTargetRole || liveKitStore.currentInterview?.targetRole || ''}
-        sessionConfig={sessionConfig}
+        targetRole={sessionTargetRole || matchedCurrent?.targetRole || ''}
+        jobId={sessionJobId || matchedCurrent?.jobId || ''}
+        sessionConfig={mergedLiveConfig}
       />
     );
   }
@@ -464,7 +495,14 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
               View history
             </Button>
           </Link>
-          <Link href="/dashboard/interview">
+          <Link
+            href={buildInterviewSetupHref(
+              extractInterviewSetupDraft({
+                targetRole: session.config.targetRole,
+                config: session.config as unknown as Record<string, unknown>,
+              }),
+            )}
+          >
             <Button className="rounded-lg bg-[#D93829] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#C22F21]">
               <RotateCcw className="mr-1.5 h-4 w-4" />
               Try another interview
@@ -487,6 +525,7 @@ function LiveKitResultsView({
   audioUrl,
   codeHistory,
   targetRole,
+  jobId,
   sessionConfig,
 }: {
   id: string;
@@ -495,9 +534,17 @@ function LiveKitResultsView({
   audioUrl?: string | null;
   codeHistory?: string | null;
   targetRole?: string;
+  jobId?: string;
   sessionConfig?: Record<string, unknown> | null;
 }) {
   const router = useRouter();
+  const practiceAgainHref = buildInterviewSetupHref(
+    extractInterviewSetupDraft({
+      targetRole,
+      jobId,
+      config: sessionConfig,
+    }),
+  );
   const [round2Completed, setRound2Completed] = useState(false);
   const [round2Evaluations, setRound2Evaluations] = useState<Record<string, { overall_score?: number; title?: string }> | null>(null);
   const [round2Score, setRound2Score] = useState<number | null>(null);
@@ -547,7 +594,7 @@ function LiveKitResultsView({
             View history
           </Button>
           <Button
-            onClick={() => router.push('/dashboard/interview')}
+            onClick={() => router.push(practiceAgainHref)}
             className="rounded-lg bg-[#D93829] px-4 text-xs font-semibold text-white hover:bg-[#C22F21]"
           >
             New interview
@@ -942,7 +989,7 @@ function LiveKitResultsView({
               </Button>
             </Link>
           )}
-          <Link href="/dashboard/interview">
+          <Link href={practiceAgainHref}>
             <Button
               variant={roundPolicy.showCodingPrompt ? 'outline' : 'default'}
               className={
@@ -952,7 +999,7 @@ function LiveKitResultsView({
               }
             >
               <RotateCcw className="mr-1.5 h-4 w-4" />
-              New Interview
+              Practice Again
             </Button>
           </Link>
         </div>

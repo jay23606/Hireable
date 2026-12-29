@@ -1,4 +1,9 @@
-import type { RoundFormat } from '@/types';
+import type {
+  CompanyType,
+  Difficulty,
+  ExperienceLevel,
+  RoundFormat,
+} from '@/types';
 
 export type { RoundFormat };
 
@@ -310,6 +315,214 @@ export function shouldShowCodingFollowUp(input: {
     showCodeSnapshot: false,
     isVivaOnly: false,
     isCodingOnly: false,
+  };
+}
+
+export interface InterviewSetupDraft {
+  targetRole?: string;
+  targetCompany?: string;
+  companyType?: CompanyType;
+  experienceLevel?: ExperienceLevel;
+  difficulty?: Difficulty;
+  durationMinutes?: 15 | 20;
+  customInstructions?: string;
+  jobDescription?: string;
+  jobId?: string;
+  topics?: string[];
+  mode?: 'voice' | 'text';
+  provider?: 'cloud_api' | 'ollama_local';
+  roundFormat?: RoundFormat;
+  sourceQueryKey?: string;
+}
+
+export const INTERVIEW_SETUP_DRAFT_KEY = 'interview-setup-draft';
+
+const DIFFICULTY_VALUES: readonly Difficulty[] = ['easy', 'medium', 'hard', 'adaptive'];
+const EXPERIENCE_LEVEL_VALUES: readonly ExperienceLevel[] = [
+  'internship',
+  'entry_level',
+  'one_to_three',
+  'three_plus',
+];
+const COMPANY_TYPE_VALUES: readonly CompanyType[] = [
+  'product_based',
+  'startup',
+  'service_based',
+  'other',
+];
+
+function readEnum<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return typeof value === 'string' && allowed.includes(value as T) ? (value as T) : undefined;
+}
+
+function readTrimmed(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().slice(0, maxLength);
+  return trimmed || undefined;
+}
+
+function readDuration(value: unknown): 15 | 20 | undefined {
+  if (value === 20 || value === '20') return 20;
+  if (value === 15 || value === '15') return 15;
+  return undefined;
+}
+
+function readTopicsList(value: unknown): string[] | undefined {
+  if (Array.isArray(value)) {
+    const cleaned = Array.from(
+      new Set(
+        value
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim().slice(0, 80))
+          .filter(Boolean),
+      ),
+    ).slice(0, 8);
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+  if (typeof value === 'string') {
+    const cleaned = Array.from(
+      new Set(
+        value
+          .split(',')
+          .map((item) => item.trim().slice(0, 80))
+          .filter(Boolean),
+      ),
+    ).slice(0, 8);
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+  return undefined;
+}
+
+export function extractInterviewSetupDraft(input: {
+  targetRole?: string | null;
+  jobId?: string | null;
+  config?: Record<string, unknown> | null;
+}): InterviewSetupDraft {
+  const cfg = input.config ?? {};
+  const draft: InterviewSetupDraft = {};
+  const targetRole = readTrimmed(input.targetRole ?? cfg.targetRole ?? cfg.target_role, 120);
+  const targetCompany = readTrimmed(cfg.targetCompany ?? cfg.target_company, 120);
+  const companyType = readEnum(cfg.companyType ?? cfg.company_type, COMPANY_TYPE_VALUES);
+  const experienceLevel = readEnum(
+    cfg.experienceLevel ?? cfg.experience_level,
+    EXPERIENCE_LEVEL_VALUES,
+  );
+  const difficulty = readEnum(cfg.difficulty, DIFFICULTY_VALUES);
+  const durationMinutes = readDuration(cfg.durationMinutes ?? cfg.duration_minutes);
+  const customInstructions = readTrimmed(cfg.customInstructions ?? cfg.custom_instructions, 500);
+  const jobDescription = readTrimmed(cfg.jobDescription ?? cfg.job_description, 1500);
+  const jobId = readTrimmed(input.jobId ?? cfg.jobId ?? cfg.job_id, 200);
+  const topics = readTopicsList(cfg.topics ?? cfg.focusAreas ?? cfg.focus_areas);
+  const mode = readEnum(cfg.mode, ['voice', 'text'] as const);
+  const provider = readEnum(cfg.provider, ['cloud_api', 'ollama_local'] as const);
+  const rawRound = cfg.roundFormat ?? cfg.round_format ?? cfg.roundMode ?? cfg.round_mode;
+  const roundFormat = typeof rawRound === 'string' ? normalizeRoundFormat(rawRound) : undefined;
+
+  if (targetRole) draft.targetRole = targetRole;
+  if (targetCompany) draft.targetCompany = targetCompany;
+  if (companyType) draft.companyType = companyType;
+  if (experienceLevel) draft.experienceLevel = experienceLevel;
+  if (difficulty) draft.difficulty = difficulty;
+  if (durationMinutes) draft.durationMinutes = durationMinutes;
+  if (customInstructions) draft.customInstructions = customInstructions;
+  if (jobDescription) draft.jobDescription = jobDescription;
+  if (jobId) draft.jobId = jobId;
+  if (topics) draft.topics = topics;
+  if (mode) draft.mode = mode;
+  if (provider) draft.provider = provider;
+  if (roundFormat) draft.roundFormat = roundFormat;
+  return draft;
+}
+
+export function buildInterviewSetupHref(draft: InterviewSetupDraft): string {
+  const params = new URLSearchParams();
+  const targetRole = readTrimmed(draft.targetRole, 120);
+  const targetCompany = readTrimmed(draft.targetCompany, 120);
+  const customInstructions = readTrimmed(draft.customInstructions, 500);
+  const jobDescription = readTrimmed(draft.jobDescription, 1500);
+  const jobId = readTrimmed(draft.jobId, 200);
+  const topics = readTopicsList(draft.topics);
+
+  if (targetRole) params.set('role', targetRole);
+  if (targetCompany) params.set('company', targetCompany);
+  if (draft.companyType) params.set('companyType', draft.companyType);
+  if (draft.experienceLevel) params.set('experienceLevel', draft.experienceLevel);
+  if (draft.difficulty) params.set('difficulty', draft.difficulty);
+  if (draft.durationMinutes === 15 || draft.durationMinutes === 20) {
+    params.set('duration', String(draft.durationMinutes));
+  }
+  if (customInstructions) params.set('customInstructions', customInstructions);
+  if (jobDescription) params.set('jd', jobDescription);
+  if (jobId) params.set('jobId', jobId);
+  if (topics && topics.length > 0) params.set('skills', topics.join(','));
+  if (draft.mode) params.set('mode', draft.mode);
+  if (draft.provider) params.set('provider', draft.provider);
+  if (draft.roundFormat && draft.roundFormat !== 'auto') {
+    params.set('round', draft.roundFormat);
+  }
+
+  const query = params.toString();
+  return query ? `/dashboard/interview?${query}` : '/dashboard/interview';
+}
+
+export function resolveInitialInterviewSetup(input: {
+  queryKey: string;
+  queryDraft: InterviewSetupDraft;
+  storedDraft?: InterviewSetupDraft | null;
+  lastSessionDraft?: InterviewSetupDraft | null;
+  profileDefaults?: { targetRole?: string; skills?: string[] };
+}): InterviewSetupDraft {
+  const hasQueryParams = input.queryKey.trim().length > 0;
+  const storedMatchesQuery =
+    Boolean(input.storedDraft) &&
+    input.storedDraft?.sourceQueryKey === input.queryKey;
+
+  if (storedMatchesQuery && input.storedDraft) {
+    return {
+      ...input.queryDraft,
+      ...input.storedDraft,
+      topics: input.storedDraft.topics ?? input.queryDraft.topics ?? input.profileDefaults?.skills?.slice(0, 6),
+    };
+  }
+
+  if (hasQueryParams) {
+    return {
+      ...input.queryDraft,
+      targetRole: input.queryDraft.targetRole || input.profileDefaults?.targetRole || '',
+      topics: input.queryDraft.topics ?? input.profileDefaults?.skills?.slice(0, 6),
+    };
+  }
+
+  const fallback = input.storedDraft ?? input.lastSessionDraft ?? {};
+  return {
+    ...fallback,
+    targetRole: fallback.targetRole || input.profileDefaults?.targetRole || '',
+    topics: fallback.topics ?? input.profileDefaults?.skills?.slice(0, 6),
+  };
+}
+
+export function resolveJobMetadataWithOverrides(input: {
+  requestedTitle: string;
+  requestedCompany?: string;
+  discoveredJob?: { title?: string | null; company?: string | null } | null;
+}): {
+  title: string;
+  company: string;
+  companySource: 'user_override' | 'discovered_job' | 'default';
+} {
+  const requestedTitle = readTrimmed(input.requestedTitle, 120);
+  const requestedCompany = readTrimmed(input.requestedCompany, 120);
+  const jobTitle = readTrimmed(input.discoveredJob?.title, 120);
+  const jobCompany = readTrimmed(input.discoveredJob?.company, 120);
+
+  return {
+    title: requestedTitle || jobTitle || 'Target Role',
+    company: requestedCompany || jobCompany || 'Target Company',
+    companySource: requestedCompany
+      ? 'user_override'
+      : jobCompany
+      ? 'discovered_job'
+      : 'default',
   };
 }
 
