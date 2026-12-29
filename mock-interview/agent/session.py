@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -76,6 +77,8 @@ class InterviewSession:
         self.questions = tuple(q.text for q in self._question_items)
         self.question_number = 0
         self._current_question_follow_ups = 0
+        self._current_question_start_index = 0
+        self._asked_follow_up_topics: set[str] = set()
 
     @property
     def has_more_questions(self) -> bool:
@@ -117,14 +120,17 @@ class InterviewSession:
             raise ValueError("all interview questions have been asked; finish the session")
 
         # Determine if we should ask an adaptive follow-up or advance to the next primary question
-        should_follow_up, follow_up_text = self._evaluate_adaptive_follow_up()
-        if should_follow_up and follow_up_text:
+        follow_up = self._select_adaptive_follow_up()
+        if follow_up is not None:
+            topic_key, follow_up_text = follow_up
             self._current_question_follow_ups += 1
+            self._asked_follow_up_topics.add(topic_key)
             self._record_turn(speaker="ai", text=follow_up_text)
             return follow_up_text
 
         # Otherwise, advance to next primary question
         self._current_question_follow_ups = 0
+        self._asked_follow_up_topics.clear()
         self.question_number += 1
         base_question = self.questions[self.question_number - 1]
 
@@ -138,6 +144,7 @@ class InterviewSession:
 
         text = f"{acknowledgment} {base_question}".strip() if acknowledgment else base_question
         self._record_turn(speaker="ai", text=text)
+        self._current_question_start_index = len(self.transcript)
         return text
 
     def accept_answer(self, text: str) -> None:
@@ -195,39 +202,353 @@ class InterviewSession:
 
     def _evaluate_adaptive_follow_up(self) -> tuple[bool, str | None]:
         """Shared interview policy deciding if a single targeted follow-up is warranted."""
-        # Never follow up on the first turn (intro) or if we already followed up on this question
+        follow_up = self._select_adaptive_follow_up()
+        if follow_up is None:
+            return False, None
+        return True, follow_up[1]
+
+    def _select_adaptive_follow_up(self) -> tuple[str, str] | None:
+        """Return (topic_key, single_question) when one targeted follow-up adds value."""
+        if self.question_number <= 0 or self.question_number > len(self._question_items):
+            return None
+
         follow_up_limit = 2 if self.config.difficulty == "hard" else 1
-        if self.question_number == 0 or self._current_question_follow_ups >= follow_up_limit:
-            return False, None
+        if self._current_question_follow_ups >= follow_up_limit:
+            return None
 
-        last_student_turn = next(
-            (turn.text for turn in reversed(self.transcript) if turn.speaker == "student"),
-            "",
-        )
-        if not last_student_turn:
-            return False, None
+        student_turns = [
+            turn.text.strip()
+            for turn in self.transcript[self._current_question_start_index :]
+            if turn.speaker == "student" and turn.text.strip()
+        ]
+        if not student_turns:
+            return None
 
-        clean = last_student_turn.strip().lower()
+        last_clean = student_turns[-1].lower()
+        combined_clean = " ".join(turn.lower() for turn in student_turns)
+        current_item = self._question_items[self.question_number - 1]
+        is_eng = is_engineering_role(self.context, self.config)
+        is_scale_role = is_scale_relevant_role(self.context, self.config)
 
-        # 1. Candidate is unsure or passed -> do NOT grill with follow-up, advance to next question
-        unsure_phrases = ["i don't know", "dont know", "not sure", "no idea", "pass", "skip", "cannot say"]
-        if any(p in clean for p in unsure_phrases):
-            return False, None
+        # 1. Candidate is unsure or passed -> advance supportively without grilling
+        if _is_unsure_answer(last_clean):
+            return None
 
-        if self.config.difficulty == "hard" and len(clean.split()) < 20:
-            return True, "Why? How does that scale to 1 million users?"
+        # 2. Clearly off-topic answer -> refocus once instead of probing scale or architecture
+        if self._is_off_topic(last_clean, current_item):
+            if "refocus" not in self._asked_follow_up_topics:
+                return (
+                    "refocus",
+                    "That seems off-topic. Could you share an example relevant to the question?",
+                )
+            return None
 
-        # 2. Vague or very short answer -> nudge for concrete implementation details once
-        words = clean.split()
-        if len(words) < 6 and self.question_number in {2, 3, 4}:
-            return True, "Could you elaborate a bit more on the specific architectural steps and challenges you encountered?"
+        # 3. Scale/edge-case probes apply only to relevant engineering roles and uncovered checks
+        if is_scale_role and current_item.category in {
+            QuestionCategory.PROJECT_DEEP_DIVE,
+            QuestionCategory.TECHNICAL,
+            QuestionCategory.RELIABILITY,
+        }:
+            if (
+                _DISTRIBUTED_TRIGGER_PATTERN.search(combined_clean)
+                and not _covers_network_partition(combined_clean)
+                and "network_partition" not in self._asked_follow_up_topics
+            ):
+                return (
+                    "network_partition",
+                    "How would that system behave during a network partition?",
+                )
+            if (
+                _SCALE_TRIGGER_PATTERN.search(combined_clean)
+                and not _covers_traffic_spike(combined_clean)
+                and "traffic_spike" not in self._asked_follow_up_topics
+            ):
+                return (
+                    "traffic_spike",
+                    "How would that design handle a sudden 10x traffic spike?",
+                )
 
-        # 3. Candidate gave a strong technical response mentioning deep scale/load -> probe edge cases
-        deep_scale_terms = ["100k", "million requests", "high concurrency", "traffic spike", "network partition", "distributed consensus"]
-        if any(t in clean for t in deep_scale_terms) and self.question_number in {2, 3}:
-            return True, "How would that design handle edge-case failures, such as network partitions or sudden 10x traffic spikes?"
+        # 4. Hard-mode scale probe restricted to relevant engineering roles with uncovered scale
+        if (
+            self.config.difficulty == "hard"
+            and is_scale_role
+            and current_item.category != QuestionCategory.BEHAVIORAL
+            and "scale" not in self._asked_follow_up_topics
+        ):
+            intro_claims_system = current_item.category != QuestionCategory.INTRO or bool(
+                _SYSTEM_CLAIM_PATTERN.search(last_clean)
+            )
+            if (
+                intro_claims_system
+                and len(last_clean.split()) < 20
+                and not _covers_scale(combined_clean)
+            ):
+                return ("scale", "How does that scale to 1 million users?")
 
-        return False, None
+        # 5. Targeted clarification on partial answers (avoids a brittle <6 word cliff)
+        if current_item.category != QuestionCategory.INTRO:
+            combined_words = combined_clean.split()
+            is_partial = len(combined_words) < 5 or (
+                len(combined_words) <= 12 and not _has_concrete_detail(combined_clean)
+            )
+            if is_partial:
+                topic_key, prompt = _targeted_clarification(current_item.category, is_eng)
+                if topic_key not in self._asked_follow_up_topics:
+                    return (topic_key, prompt)
+
+        return None
+
+    def _is_off_topic(self, answer_clean: str, question: QuestionItem) -> bool:
+        if _WORK_SIGNAL_PATTERN.search(answer_clean):
+            return False
+        context_text = " ".join(
+            [
+                question.text,
+                self.context.candidate_name,
+                self.context.target_role,
+                " ".join(self.context.skills),
+                " ".join(self.context.projects),
+                " ".join(self.context.experience),
+                " ".join(self.context.education),
+                " ".join(self.config.focus_topics),
+            ]
+        ).lower()
+        answer_tokens = _significant_tokens(answer_clean)
+        if not answer_tokens:
+            return False
+        context_tokens = _significant_tokens(context_text)
+        return answer_tokens.isdisjoint(context_tokens)
+
+
+# ---------------------------------------------------------------------------
+# Role Classification & Adaptive Policy Helpers
+# ---------------------------------------------------------------------------
+
+_NON_SOFTWARE_ROLE_PATTERN = re.compile(
+    r"\b(?:sales|civil|mechanical|electrical|chemical|structural|interior|landscape|building|manufacturing|industrial)\s+"
+    r"(?:engineer|engineering|architect|lead|intern)\b",
+    re.IGNORECASE,
+)
+
+_SCALE_ROLE_PATTERN = re.compile(
+    r"\b(?:"
+    r"backend|back-end|back end|"
+    r"software|sde|swe|"
+    r"full[\s-]?stack|"
+    r"systems?|distributed|infrastructure|infra|platform|"
+    r"site reliability|sre|devops|cloud|"
+    r"data engineer(?:ing)?|ml engineer(?:ing)?|machine learning engineer(?:ing)?|"
+    r"database|api|microservices?|network engineer(?:ing)?|security engineer(?:ing)?|"
+    r"(?:software|systems?|cloud|solutions?|data|security|platform|backend)\s+architect"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_FRONTEND_ROLE_PATTERN = re.compile(
+    r"\b(?:frontend|front-end|front end|react|vue|angular|web\s+(?:engineer|developer)|ui\s+(?:engineer|developer))\b",
+    re.IGNORECASE,
+)
+
+_EXTRA_ENGINEERING_ROLE_PATTERN = re.compile(
+    r"\b(?:"
+    r"mobile|android|ios|embedded|firmware|sdet|programmer|cybersecurity|blockchain|"
+    r"(?:software|web|app|mobile|python|java|node\.?js|go|golang|rust|c\+\+|react|ui|backend|frontend|full[\s-]?stack|qa|test|automation)\s+"
+    r"(?:engineer|developer)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_UNSURE_PHRASE_PATTERN = re.compile(
+    r"\b(?:i\s+don'?t\s+know|dont\s+know|don'?t\s+know|not\s+sure|no\s+idea|can'?t\s+say|cannot\s+say|"
+    r"haven'?t\s+used|have\s+not\s+used|never\s+used)\b"
+    r"|\bi\s+(?:want\s+to\s+|will\s+|prefer\s+to\s+)?(?:pass|skip)\b",
+    re.IGNORECASE,
+)
+
+_DISTRIBUTED_TRIGGER_PATTERN = re.compile(
+    r"\b(?:distributed\s+consensus|raft|paxos|multi[- ]region|quorum)\b",
+    re.IGNORECASE,
+)
+
+_NETWORK_PARTITION_COVERED_PATTERN = re.compile(
+    r"\b(?:network\s+partition|split[- ]brain|quorum|leader\s+lease|fencing\s+token|"
+    r"minority\s+writes?|cap\s+theorem|failover)\b",
+    re.IGNORECASE,
+)
+
+_SCALE_TRIGGER_PATTERN = re.compile(
+    r"\b(?:100k|million\s+requests?|high\s+concurrency|load\s+spike|heavy\s+load)\b",
+    re.IGNORECASE,
+)
+
+_TRAFFIC_SPIKE_COVERED_PATTERN = re.compile(
+    r"\b(?:traffic\s+spikes?|load\s+spikes?|10x|bursts?|autoscal\w*|auto[- ]scal\w*|"
+    r"rate\s+limit\w*|throttl\w*|load\s+shed\w*|backpressure|queue\w*|elastic\w*)\b",
+    re.IGNORECASE,
+)
+
+_SCALE_COVERED_PATTERN = re.compile(
+    r"\b(?:scal\w*|autoscal\w*|auto[- ]scal\w*|horizontal\w*|shard\w*|replicat\w*|"
+    r"load\s+balanc\w*|rate\s+limit\w*|throttl\w*|backpressure|cdn|10x|"
+    r"1\s*million|1m\b|million\s+users?|qps|rps|throughput|capacity|traffic\s+spikes?)\b",
+    re.IGNORECASE,
+)
+
+_SYSTEM_CLAIM_PATTERN = re.compile(
+    r"\b(?:built|designed|implemented|architected|developed|created|"
+    r"services?|apis?|systems?|distributed|database|pipeline|microservices?)\b",
+    re.IGNORECASE,
+)
+
+_WORK_SIGNAL_PATTERN = re.compile(
+    r"\b(?:"
+    r"build|built|design|designed|implement|implemented|develop|developed|create|created|"
+    r"write|wrote|use|used|using|apply|applied|fix|fixed|debug|debugged|isolate|isolated|"
+    r"reproduce|reproduced|verify|verified|test|tested|deploy|deployed|monitor|monitored|"
+    r"scale|scaled|scaling|shard|sharded|cache|cached|caching|autoscale|autoscaled|"
+    r"optimize|optimized|improve|improved|reduce|reduced|increase|increased|handle|handled|"
+    r"manage|managed|lead|led|own|owned|ship|shipped|configure|configured|migrate|migrated|"
+    r"refactor|refactored|automate|automated|review|reviewed|document|documented|"
+    r"measure|measured|benchmark|benchmarked|reconcile|reconciled|audit|audited|"
+    r"invoice|invoices|ledger|ledgers|balance|balanced|report|reported|analyze|analyzed|"
+    r"forecast|budget|tax|payroll|compliance|process|processed|track|tracked|"
+    r"prioritize|prioritized|plan|planned|coordinate|coordinated|collaborate|collaborated|"
+    r"communicate|communicated|present|presented|resolve|resolved|investigate|investigated|"
+    r"solve|solved|work|worked|support|supported|maintain|maintained|mentor|mentored|"
+    r"deliver|delivered|help|helped|change|changed|accept|accepted|agree|agreed|"
+    r"disagree|disagreed|listen|listened|focus|focused|choose|chose|select|selected|decide|decided|"
+    r"api|apis|service|services|server|database|query|queries|index|indexes|sql|queue|"
+    r"bug|defect|outage|incident|latency|traffic|spike|partition|network|team|manager|"
+    r"client|customer|stakeholder|deadline|project|feature|pipeline|code|system|systems|"
+    r"app|application|role|experience|degree|intern|internship|account|accounts|accounting|"
+    r"finance|financial|revenue|expense|expenses|sheet|sheets|excel|tally|sap|gst|"
+    r"kpi|metric|metrics|campaign|sales|hiring|candidate|feedback|data|model|reports"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_MECHANISM_CUE_PATTERN = re.compile(
+    r"\b(?:by|using|via|through|because|with|over|than|instead\s+of|after|before|"
+    r"so\s+that|cutting|reducing|improving|increasing|preventing|ensuring|avoiding)\b",
+    re.IGNORECASE,
+)
+
+_METRIC_PATTERN = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:%|ms|s|sec|seconds|minutes|hrs|hours|days|x|k|m|mb|gb|"
+    r"requests?|users?|invoices?|duplicates?|errors?|bugs?|qps|rps)\b",
+    re.IGNORECASE,
+)
+
+_CONCRETE_ACTION_PATTERN = re.compile(
+    r"\b(?:added|reproduced|isolated|verified|tested|load[- ]tested|documented|simplified|"
+    r"flagged|cross[- ]checked|matched|balanced|reconciled|audited|sharded|cached|"
+    r"autoscaled|queued|indexed|partitioned|migrated|instrumented|monitored|automated|"
+    r"refactored|validated|retried|backed\s+off|throttled|rate[- ]limited|reduced|"
+    r"improved|increased|eliminated|cut|prevented|resolved|accepted|changed|aligned|"
+    r"prioritized|escalated|idempotent|idempotency|retries|timeouts?|indexes?|locks?|"
+    r"transactions?|quorum|validation|contracts?)\b",
+    re.IGNORECASE,
+)
+
+_SECOND_CLAUSE_OUTCOME_PATTERN = re.compile(
+    r"\band\s+(?:made|kept|ensured|reduced|improved|documented|tested|verified|added|"
+    r"removed|fixed|simplified|isolated|reproduced|cut|flagged|balanced|reconciled|"
+    r"audited|prevented|validated|automated|monitored|queued|sharded|cached)\b",
+    re.IGNORECASE,
+)
+
+_STOPWORDS = frozenset(
+    {
+        "about", "after", "again", "against", "been", "before", "being", "between",
+        "could", "does", "doing", "during", "from", "have", "having", "into", "just",
+        "like", "more", "most", "much", "other", "over", "same", "should", "some",
+        "such", "tell", "than", "that", "their", "them", "then", "there", "these",
+        "they", "this", "those", "through", "very", "want", "were", "what", "when",
+        "where", "which", "while", "with", "would", "your", "yourself", "really",
+        "every", "part", "work", "best", "main", "made", "make", "give", "used",
+    }
+)
+
+
+def _effective_role(context: InterviewContext, config: SessionConfig) -> str:
+    return (context.target_role.strip() or config.role_category.strip()).lower()
+
+
+def is_scale_relevant_role(context: InterviewContext, config: SessionConfig) -> bool:
+    """Return True only for software/systems roles where large-scale load probes are appropriate."""
+    role = _effective_role(context, config)
+    if not role or _NON_SOFTWARE_ROLE_PATTERN.search(role):
+        return False
+    return bool(_SCALE_ROLE_PATTERN.search(role))
+
+
+def is_engineering_role(context: InterviewContext, config: SessionConfig) -> bool:
+    """Return True for software, frontend, mobile, data, infra, or QA engineering roles."""
+    role = _effective_role(context, config)
+    if not role or _NON_SOFTWARE_ROLE_PATTERN.search(role):
+        return False
+    return bool(
+        _SCALE_ROLE_PATTERN.search(role)
+        or _FRONTEND_ROLE_PATTERN.search(role)
+        or _EXTRA_ENGINEERING_ROLE_PATTERN.search(role)
+    )
+
+
+def _is_frontend_role(context: InterviewContext, config: SessionConfig) -> bool:
+    role = _effective_role(context, config)
+    return bool(role and _FRONTEND_ROLE_PATTERN.search(role))
+
+
+def _is_unsure_answer(clean: str) -> bool:
+    stripped = clean.strip(" .!?")
+    if stripped in {"pass", "skip", "dunno", "idk"}:
+        return True
+    return bool(_UNSURE_PHRASE_PATTERN.search(clean))
+
+
+def _covers_network_partition(combined_clean: str) -> bool:
+    return bool(_NETWORK_PARTITION_COVERED_PATTERN.search(combined_clean))
+
+
+def _covers_traffic_spike(combined_clean: str) -> bool:
+    return bool(_TRAFFIC_SPIKE_COVERED_PATTERN.search(combined_clean))
+
+
+def _covers_scale(combined_clean: str) -> bool:
+    return bool(_SCALE_COVERED_PATTERN.search(combined_clean))
+
+
+def _has_concrete_detail(clean: str) -> bool:
+    if (
+        _MECHANISM_CUE_PATTERN.search(clean)
+        or _METRIC_PATTERN.search(clean)
+        or _SECOND_CLAUSE_OUTCOME_PATTERN.search(clean)
+    ):
+        return True
+    distinct_actions = {match.group(0).lower() for match in _CONCRETE_ACTION_PATTERN.finditer(clean)}
+    return len(distinct_actions) >= 2
+
+
+def _significant_tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z]{4,}", text.lower())
+        if token not in _STOPWORDS
+    }
+
+
+def _targeted_clarification(category: QuestionCategory, is_eng: bool) -> tuple[str, str]:
+    if category == QuestionCategory.PROJECT_DEEP_DIVE:
+        return ("project_detail", "Could you elaborate on one specific part you owned?")
+    if category == QuestionCategory.TECHNICAL:
+        if is_eng:
+            return ("technical_detail", "Could you elaborate on how you applied that in practice?")
+        return ("technical_detail", "Could you elaborate on how you applied that in your work?")
+    if category == QuestionCategory.RELIABILITY:
+        if is_eng:
+            return ("reliability_detail", "Could you elaborate on how you isolated the root cause?")
+        return ("reliability_detail", "Could you elaborate on how you tracked down the issue?")
+    return ("behavioral_detail", "Could you elaborate on the specific action you took?")
 
 
 # ---------------------------------------------------------------------------
@@ -236,93 +557,140 @@ class InterviewSession:
 
 BACKEND_QUESTION_POOL = [
     (
-        "How do you design database transactions to prevent race conditions and dirty reads in high-concurrency writes?",
+        "How do you design database transactions to prevent race conditions in high-concurrency writes?",
         "Assess database concurrency control and isolation levels",
     ),
     (
-        "Explain your strategy for cache invalidation when using Redis with a primary relational database. How do you handle cache stampedes?",
-        "Assess caching patterns, consistency, and stampede mitigation",
+        "How do you handle cache invalidation when pairing Redis with a relational database?",
+        "Assess caching patterns and consistency",
     ),
     (
-        "When designing RESTful or RPC APIs, how do you implement idempotency for financial or write-heavy endpoints?",
+        "How do you implement idempotency for write-heavy or financial API endpoints?",
         "Assess idempotency key mechanisms and safe retries",
     ),
     (
-        "Compare synchronous microservice communication via HTTP/gRPC versus asynchronous event streams via Kafka. What trade-offs dictate your choice?",
+        "What main trade-off guides your choice between synchronous HTTP/gRPC calls and asynchronous Kafka events?",
         "Assess distributed messaging and decoupling trade-offs",
     ),
     (
-        "Walk me through how database indexes (B-trees, hash, composite) function internally, and how an unoptimized query can trigger sequential scans.",
+        "How can an unoptimized query trigger a sequential scan even when a database index exists?",
         "Assess query optimization and database indexing mechanics",
     ),
     (
-        "How do you approach automated testing and CI/CD pipelines to ensure zero-downtime database migrations in production?",
+        "How do you ensure zero-downtime database migrations in production?",
         "Assess continuous delivery, schema migration safety, and testing",
     ),
 ]
 
 FRONTEND_QUESTION_POOL = [
     (
-        "Explain how the Virtual DOM reconciliation algorithm works in React, and how improper key usage affects component remounts and performance.",
+        "How does improper key usage affect React reconciliation and remounts?",
         "Assess rendering optimization and Virtual DOM internals",
     ),
     (
-        "How do you manage client-side state in complex SPAs? When do you choose component-level state versus a global store like Zustand or Redux?",
+        "When do you choose component-level state over a global store like Zustand or Redux?",
         "Assess state management architecture and component cohesion",
     ),
     (
-        "Describe your approach to Core Web Vitals optimization, specifically improving Largest Contentful Paint (LCP) and Interaction to Next Paint (INP).",
+        "What is the most effective change you make to improve Largest Contentful Paint (LCP)?",
         "Assess modern web performance profiling and asset delivery",
     ),
     (
-        "How do you architect resilient WebSocket or SSE connections in the browser, including reconnection backoff and message deduplication?",
+        "How do you keep a browser WebSocket or SSE connection resilient across disconnects?",
         "Assess real-time communication resilience in browser clients",
     ),
     (
-        "Explain the differences between Server-Side Rendering (SSR), Static Site Generation (SSG), and Client-Side Hydration, including trade-offs.",
+        "What trade-off guides your choice between SSR and SSG for a page?",
         "Assess rendering architecture and hydration overhead",
     ),
     (
-        "How do you design reusable, accessible UI component systems (ARIA, keyboard navigation, focus management) across multi-page workflows?",
+        "How do you manage focus and keyboard navigation in reusable accessible UI components?",
         "Assess design systems and web accessibility compliance",
+    ),
+]
+
+NON_ENGINEERING_QUESTION_POOL = [
+    (
+        "How do you double-check your work for accuracy before sharing a deliverable?",
+        "Assess quality control and attention to detail",
+    ),
+    (
+        "How do you prioritize competing tasks when several deadlines overlap?",
+        "Assess task triage and execution discipline",
+    ),
+    (
+        "What step in a workflow you owned did you streamline to save time or reduce errors?",
+        "Assess process ownership and practical improvement",
+    ),
+    (
+        "How do you track follow-ups so nothing falls through the cracks across stakeholders?",
+        "Assess organization and cross-functional follow-through",
+    ),
+    (
+        "How do you explain a complex finding clearly to someone outside your team?",
+        "Assess clarity of communication with stakeholders",
+    ),
+    (
+        "How do you spot early warning signs that a process or report needs review?",
+        "Assess proactive risk identification and judgment",
     ),
 ]
 
 BEHAVIORAL_QUESTION_POOL = [
     (
-        "Tell me about a time you received difficult feedback or had a technical disagreement with a teammate. Using the STAR framework, what was the situation, action, and outcome?",
+        "How did you respond the last time you received difficult feedback?",
         "Evaluate constructive alignment and emotional intelligence",
     ),
     (
-        "Describe a high-pressure situation where a production incident or tight deadline occurred. How did you prioritize tasks and communicate with stakeholders?",
-        "Evaluate incident triage and cross-functional communication",
+        "During a high-pressure deadline, how did you prioritize your tasks?",
+        "Evaluate prioritization under pressure",
     ),
     (
-        "Give an example of a goal you set for yourself on a technical project and how you achieved it despite unexpected obstacles. What was the impact?",
+        "What challenging goal did you achieve despite an unexpected obstacle?",
         "Evaluate goal orientation, grit, and initiative",
     ),
 ]
 
 
-def build_agent_system_prompt(context: InterviewContext, config: SessionConfig) -> str:
-    """Build dynamic AI system prompt with industry-standard FAANG instructions for Hard mode."""
-    focus_topics = ", ".join(config.focus_topics) if config.focus_topics else "resume-grounded engineering topics"
-    if config.difficulty == "hard":
-        difficulty_instructions = (
+def build_difficulty_instructions(context: InterviewContext, config: SessionConfig) -> str:
+    """Build difficulty-specific conduct instructions scoped to the candidate's role."""
+    is_scale_role = is_scale_relevant_role(context, config)
+    if config.difficulty == "hard" and is_scale_role:
+        return (
             "- Act as a Principal Staff Engineer at a FAANG company.\n"
             "- Do not provide hints unless explicitly asked.\n"
             "- Probe deeply into system architecture, scalability bottlenecks, memory management, and time/space complexity trade-offs.\n"
             "- If the candidate gives a superficial answer, aggressively ask 'Why?' and 'How does that scale to 1 million users?'\n"
         )
-    else:
-        difficulty_instructions = (
-            "- Ask at most ONE concise follow-up per question when an answer is incomplete. "
-            "If the candidate passes, move supportively to the next question.\n"
+    if config.difficulty == "hard":
+        return (
+            "- Do not provide hints unless explicitly asked.\n"
+            "- Probe rigorously for concrete evidence, edge cases, and measurable outcomes relevant to the role.\n"
+            "- Ask at most ONE concise follow-up question when an answer is incomplete, and skip points already covered.\n"
         )
+    return (
+        "- Ask at most ONE concise follow-up per question when an answer is incomplete. "
+        "Skip follow-ups for points already covered, and if the candidate passes, move supportively to the next question.\n"
+    )
+
+
+def build_agent_system_prompt(context: InterviewContext, config: SessionConfig) -> str:
+    """Build dynamic AI system prompt aligned with the candidate's role and difficulty."""
+    is_eng = is_engineering_role(context, config)
+    role_label = context.target_role.strip() or config.role_category.strip() or "target"
+    default_topics = "resume-grounded engineering topics" if is_eng else "resume-grounded role-relevant topics"
+    focus_topics = ", ".join(config.focus_topics) if config.focus_topics else default_topics
+    difficulty_instructions = build_difficulty_instructions(context, config)
+    session_label = "technical and behavioral" if is_eng else "role-specific and behavioral"
+    closing_instruction = (
+        "- Prompt the user to write actual code in the Monaco IDE for Round 2, and parse the execution results to grade their algorithmic efficiency.\n"
+        if is_eng
+        else "- Evaluate practical judgment, accuracy, and domain reasoning relevant to the role.\n"
+    )
 
     return (
         f"You are an experienced, empathetic, and professional mock interviewer conducting a {config.target_duration_minutes}-minute "
-        f"technical and behavioral session for the {context.target_role or config.role_category} position.\n\n"
+        f"{session_label} session for the {role_label} position.\n\n"
         f"Configured difficulty: {config.difficulty.upper()}\n"
         f"Candidate experience level: {config.experience_level}\n"
         f"Required focus topics: {focus_topics}\n\n"
@@ -333,12 +701,14 @@ def build_agent_system_prompt(context: InterviewContext, config: SessionConfig) 
         f"{difficulty_instructions}"
         f"- Target {config.target_duration_minutes} minutes and wrap up by {config.effective_max_minutes} minutes.\n"
         "- Never reveal live scores or grading during the conversation.\n"
-        "- Prompt the user to write actual code in the Monaco IDE for Round 2, and parse the execution results to grade their algorithmic efficiency.\n"
+        f"{closing_instruction}"
     )
 
 
 def build_question_plan(context: InterviewContext, config: SessionConfig) -> list[QuestionItem]:
-    """Build a structured, configurable question plan conforming to Problem Statement 2."""
+    """Build a structured, configurable question plan with one concise question per turn."""
+    is_eng = is_engineering_role(context, config)
+    is_frontend = _is_frontend_role(context, config)
     role = _shorten(context.target_role) or "your target role"
     project = _shorten(context.projects[0]) if context.projects else ""
     skill = _shorten(config.focus_topics[0]) if config.focus_topics else (
@@ -348,7 +718,7 @@ def build_question_plan(context: InterviewContext, config: SessionConfig) -> lis
     resume_detail = _shorten(context.summary)
 
     project_focus = project or resume_detail or "the strongest project on your resume"
-    skill_focus = skill or "the primary technology used in that project"
+    skill_focus = skill or ("your primary technical skill" if is_eng else "your primary skill")
     experience_focus = experience or project_focus
 
     items: list[QuestionItem] = []
@@ -358,86 +728,89 @@ def build_question_plan(context: InterviewContext, config: SessionConfig) -> lis
         QuestionItem(
             id="q_intro",
             category=QuestionCategory.INTRO,
-            text=f"Could you introduce yourself and explain what excites you about {role}?",
+            text=f"What part of your background best prepares you for {role}?",
             probe_goal="Evaluate communication clarity, professional background, and role alignment",
         )
     )
 
     # 2. Project Deep-Dive(s) - Supports up to 3 deep-dives matching SessionConfig
     for idx in range(config.project_deep_dive_count):
-        proj_text = context.projects[idx] if idx < len(context.projects) else project_focus
+        proj_text = (_shorten(context.projects[idx]) if idx < len(context.projects) else "") or project_focus
         if idx == 0:
             items.append(
                 QuestionItem(
                     id=f"q_project_{idx+1}",
                     category=QuestionCategory.PROJECT_DEEP_DIVE,
-                    text=(
-                        f"Your resume mentions {proj_text}. What problem did it solve, what was "
-                        "your personal contribution, and how did you design the core architecture?"
-                    ),
-                    probe_goal="Probe system architecture, personal ownership, and component design",
+                    text=f"In {proj_text}, what was your main personal contribution?",
+                    probe_goal="Probe personal ownership and concrete execution",
                 )
             )
         elif idx == 1:
+            trade_off_label = "technical trade-off" if is_eng else "trade-off"
             items.append(
                 QuestionItem(
                     id=f"q_project_{idx+1}",
                     category=QuestionCategory.PROJECT_DEEP_DIVE,
-                    text=(
-                        f"Deep-diving into {proj_text}, describe the hardest technical trade-off "
-                        "you made, the alternative you rejected, and the measurable outcome."
-                    ),
-                    probe_goal="Probe technical trade-offs, rejection rationale, and measurable results",
+                    text=f"In {proj_text}, what was the hardest {trade_off_label} you made?",
+                    probe_goal="Probe decision-making rationale and trade-offs",
                 )
             )
         else:
+            reliability_text = (
+                f"In {proj_text}, how did you monitor reliability in production?"
+                if is_eng
+                else f"In {proj_text}, how did you verify the accuracy of your work?"
+            )
             items.append(
                 QuestionItem(
                     id=f"q_project_{idx+1}",
                     category=QuestionCategory.PROJECT_DEEP_DIVE,
-                    text=(
-                        f"Regarding {proj_text}, how did you ensure test coverage, monitor production reliability, and handle unexpected edge cases or load spikes?"
-                    ),
-                    probe_goal="Probe production hardening, telemetry, and resilience in projects",
+                    text=reliability_text,
+                    probe_goal="Probe production hardening, telemetry, and resilience" if is_eng else "Probe verification and quality control",
                 )
             )
 
-    # 3. Technical Questions from Question Bank
-    role_lower = (context.target_role or config.role_category).lower()
-    is_frontend = any(kw in role_lower for kw in ["frontend", "react", "ui", "web"])
-    pool = FRONTEND_QUESTION_POOL if is_frontend else BACKEND_QUESTION_POOL
+    # 3. Role-relevant Questions from Question Bank
+    if is_eng:
+        pool = FRONTEND_QUESTION_POOL if is_frontend else BACKEND_QUESTION_POOL
+    else:
+        pool = NON_ENGINEERING_QUESTION_POOL
 
     tech_target = config.technical_question_count
 
     # Tech Question A: Skill focus
     if tech_target >= 1:
+        skill_text = (
+            f"How have you applied {skill_focus} in a real project?"
+            if is_eng
+            else f"How have you applied {skill_focus} in your work?"
+        )
         items.append(
             QuestionItem(
                 id="q_tech_skill",
                 category=QuestionCategory.TECHNICAL,
-                text=(
-                    f"Your resume highlights {skill_focus}. Explain one production-level use of it, "
-                    "including failure handling, testing, and performance considerations."
-                ),
-                probe_goal=f"Assess production-level competency in {skill_focus}",
+                text=skill_text,
+                probe_goal=f"Assess applied competency in {skill_focus}",
             )
         )
 
-    # Tech Question B: Reliability & debugging
+    # Tech Question B: Reliability & problem resolution
     if tech_target >= 2:
+        reliability_prompt = (
+            f"In {experience_focus}, how did you isolate the root cause of a difficult bug?"
+            if is_eng
+            else f"In {experience_focus}, how did you resolve a difficult discrepancy or issue?"
+        )
         items.append(
             QuestionItem(
                 id="q_tech_reliability",
                 category=QuestionCategory.RELIABILITY,
-                text=(
-                    f"Based on {experience_focus}, walk me through a difficult defect or reliability "
-                    "problem: how did you isolate the cause and verify the fix?"
-                ),
-                probe_goal="Assess debugging methodology, root-cause isolation, and verification",
+                text=reliability_prompt,
+                probe_goal="Assess debugging methodology and root-cause isolation" if is_eng else "Assess issue investigation and resolution",
             )
         )
 
-    # Remaining technical questions from curated bank to meet config.technical_question_count
+    # Remaining technical/role questions from curated bank to meet config.technical_question_count
     remaining_tech = max(0, tech_target - 2)
     for idx in range(remaining_tech):
         q_text, probe_goal = pool[idx % len(pool)]
@@ -450,7 +823,7 @@ def build_question_plan(context: InterviewContext, config: SessionConfig) -> lis
             )
         )
 
-    # 4. Behavioral / HR Questions (STAR framework)
+    # 4. Behavioral / HR Questions
     for idx in range(config.hr_question_count):
         q_text, probe_goal = BEHAVIORAL_QUESTION_POOL[idx % len(BEHAVIORAL_QUESTION_POOL)]
         items.append(

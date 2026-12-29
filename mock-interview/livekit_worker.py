@@ -55,7 +55,11 @@ from agent.livekit_events import (
     transcript_event,
 )
 from agent.providers import GroqLLM, OllamaLLM, ResilientLLM
-from agent.session import build_question_plan
+from agent.session import (
+    build_difficulty_instructions,
+    build_question_plan,
+    is_engineering_role,
+)
 from scoring.result_store import (
     SupabaseInterviewSessionStore,
     record_round1_completed,
@@ -676,29 +680,27 @@ def _is_finish_packet(data: bytes) -> bool:
 
 def _interview_instructions(context: InterviewContext, config: SessionConfig) -> str:
     # Grounded in Internshala & PrepLabsAI InterviewMentor standards using canonical plan
+    is_eng = is_engineering_role(context, config)
+    role_label = context.target_role.strip() or config.role_category.strip() or "target"
     plan = build_question_plan(context, config)
     plan_lines = "\n".join(
         f"{idx + 1}. [{item.category.value.upper()}] {item.text} (Probe goal: {item.probe_goal})"
         for idx, item in enumerate(plan)
     )
 
-    focus_topics = ", ".join(config.focus_topics) if config.focus_topics else "resume-grounded engineering topics"
-    if config.difficulty == "hard":
-        difficulty_instructions = (
-            "- Act as a Principal Staff Engineer at a FAANG company.\n"
-            "- Do not provide hints unless explicitly asked.\n"
-            "- Probe deeply into system architecture, scalability bottlenecks, memory management, and time/space complexity trade-offs.\n"
-            "- If the candidate gives a superficial answer, aggressively ask 'Why?' and 'How does that scale to 1 million users?'\n"
-        )
-    else:
-        difficulty_instructions = (
-            "- Ask at most ONE concise follow-up per question when an answer is incomplete. "
-            "If the candidate passes, move supportively to the next question.\n"
-        )
+    default_topics = "resume-grounded engineering topics" if is_eng else "resume-grounded role-relevant topics"
+    focus_topics = ", ".join(config.focus_topics) if config.focus_topics else default_topics
+    difficulty_instructions = build_difficulty_instructions(context, config)
+    session_label = "technical and behavioral" if is_eng else "role-specific and behavioral"
+    closing_instruction = (
+        "- Prompt the user to write actual code in the Monaco IDE for Round 2, and parse the execution results to grade their algorithmic efficiency.\n"
+        if is_eng
+        else "- Evaluate practical judgment, accuracy, and domain reasoning relevant to the role.\n"
+    )
 
     return (
         f"You are an experienced, empathetic, and professional mock interviewer conducting a {config.target_duration_minutes}-minute "
-        f"technical and behavioral session for the {context.target_role or config.role_category} position.\n\n"
+        f"{session_label} session for the {role_label} position.\n\n"
         f"Configured difficulty: {config.difficulty.upper()}\n"
         f"Candidate experience level: {config.experience_level}\n"
         f"Required focus topics: {focus_topics}\n\n"
@@ -711,7 +713,7 @@ def _interview_instructions(context: InterviewContext, config: SessionConfig) ->
         f"{difficulty_instructions}"
         f"- Target {config.target_duration_minutes} minutes and wrap up by {config.effective_max_minutes} minutes.\n"
         "- Never reveal live scores or grading during the conversation.\n"
-        "- Prompt the user to write actual code in the Monaco IDE for Round 2, and parse the execution results to grade their algorithmic efficiency.\n"
+        f"{closing_instruction}"
         f"- Verified Candidate Context: {context.model_dump_json(exclude_none=True)}\n\n"
         "When all questions are answered or when the candidate asks to finish, warmly thank them for their time, acknowledge the conclusion of the session, and explain that detailed diagnostic feedback is ready on their dashboard."
     )

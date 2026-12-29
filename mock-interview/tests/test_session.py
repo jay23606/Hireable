@@ -211,7 +211,7 @@ def test_hard_session_uses_focus_topic_and_aggressive_scale_probe():
     session.next_question()
     session.accept_answer("I built services.")
 
-    assert session.next_question() == "Why? How does that scale to 1 million users?"
+    assert session.next_question() == "How does that scale to 1 million users?"
     assert any("Distributed Systems" in question for question in session.questions)
 
 
@@ -254,5 +254,287 @@ def test_hard_difficulty_faang_system_prompt():
     assert "If the candidate gives a superficial answer, aggressively ask 'Why?' and 'How does that scale to 1 million users?'" in prompt
     assert "Monaco IDE" in prompt
     assert "algorithmic efficiency" in prompt
+
+
+def test_hard_non_engineering_role_skips_scale_probe_and_refocuses_off_topic():
+    from scoring.schemas import SessionConfig
+
+    session = InterviewSession(
+        InterviewContext(
+            target_role="Accounts Intern",
+            projects=["Monthly Invoice Reconciliation"],
+            skills=["Excel", "Tally"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(
+            difficulty="hard",
+            technical_question_count=3,
+            project_deep_dive_count=1,
+            hr_question_count=1,
+        ),
+    )
+    prompt = session.system_prompt
+    assert "1 million users" not in prompt
+    assert "FAANG" not in prompt
+    assert "Monaco IDE" not in prompt
+    assert all(q.count("?") == 1 for q in session.questions)
+    assert not any("redis" in q.lower() or "database" in q.lower() for q in session.questions)
+
+    session.greeting()
+    session.next_question()
+    session.accept_answer("I love playing cricket on weekends.")
+    refocus = session.next_question()
+    assert refocus.count("?") == 1
+    assert "1 million users" not in refocus.lower()
+    assert "off-topic" in refocus.lower()
+
+    # Second off-topic reply does not loop
+    session.accept_answer("Cricket is my favorite sport.")
+    q2 = session.next_question()
+    assert "Monthly Invoice Reconciliation" in q2
+
+
+def test_hard_non_software_engineer_and_frontend_skip_backend_scale_probes():
+    from scoring.schemas import SessionConfig
+
+    for role in ("Sales Engineer", "Mechanical Engineer", "Frontend Engineer"):
+        session = InterviewSession(
+            InterviewContext(target_role=role, projects=["Portal Redesign"]),
+            FakeLLM(),
+            config=SessionConfig(difficulty="hard", technical_question_count=2),
+        )
+        session.greeting()
+        session.next_question()  # intro
+        session.next_question()  # project 1
+        session.accept_answer("I worked on the main project.")
+        follow_up = session.next_question()
+        assert "1 million users" not in follow_up.lower()
+        assert "10x traffic spike" not in follow_up.lower()
+
+
+def test_follow_up_skips_already_covered_traffic_spikes_and_network_partitions():
+    from scoring.schemas import SessionConfig
+
+    session = InterviewSession(
+        InterviewContext(
+            target_role="Backend Engineer",
+            projects=["Payments Engine", "Ledger Cluster"],
+            skills=["Python"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(
+            difficulty="hard",
+            project_deep_dive_count=2,
+            technical_question_count=2,
+            hr_question_count=1,
+        ),
+    )
+    session.greeting()
+    session.next_question()  # q1 intro
+    session.next_question()  # q2 project 1
+
+    session.accept_answer(
+        "We handled sudden 10x traffic spikes by pre-warming workers and using autoscaling."
+    )
+    q3 = session.next_question()
+    assert "10x traffic spike" not in q3.lower()
+    assert "1 million users" not in q3.lower()
+    assert "Ledger Cluster" in q3
+
+    # Covered network partition should not be re-asked either; when scale is covered it advances
+    session.accept_answer(
+        "Our Raft cluster survived network partitions with quorum writes while scaling to 1 million users."
+    )
+    q4 = session.next_question()
+    assert "network partition" not in q4.lower()
+    assert "1 million users" not in q4.lower()
+    assert "python" in q4.lower()
+
+    # Uncovered 100k load triggers a single traffic-spike probe; uncovered Raft triggers network partition
+    uncovered = InterviewSession(
+        InterviewContext(
+            target_role="Backend Engineer",
+            projects=["Payments Engine", "Ledger Cluster"],
+            skills=["Python"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(
+            difficulty="medium",
+            project_deep_dive_count=2,
+            technical_question_count=2,
+            hr_question_count=1,
+        ),
+    )
+    uncovered.greeting()
+    uncovered.next_question()  # q1 intro
+    uncovered.next_question()  # q2 project 1
+    uncovered.accept_answer("We designed for 100k requests per second with high concurrency.")
+    spike_probe = uncovered.next_question()
+    assert spike_probe == "How would that design handle a sudden 10x traffic spike?"
+
+    uncovered.accept_answer("We autoscale workers and queue excess writes.")
+    q3_uncovered = uncovered.next_question()
+    assert "Ledger Cluster" in q3_uncovered
+    uncovered.accept_answer("We ran a multi-region Raft cluster for state coordination.")
+    partition_probe = uncovered.next_question()
+    assert partition_probe == "How would that system behave during a network partition?"
+
+    # Medium mode also skips re-asking network partition even without explicit 1M-user scale
+    medium = InterviewSession(
+        InterviewContext(
+            target_role="Backend Engineer",
+            projects=["Ledger Cluster"],
+            skills=["Python"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(
+            difficulty="medium",
+            project_deep_dive_count=1,
+            technical_question_count=2,
+            hr_question_count=1,
+        ),
+    )
+    medium.greeting()
+    medium.next_question()  # q1 intro
+    medium.next_question()  # q2 project 1
+    medium.accept_answer(
+        "Our Raft cluster survived network partitions with quorum writes and leader leases."
+    )
+    q3_medium = medium.next_question()
+    assert "network partition" not in q3_medium.lower()
+    assert "python" in q3_medium.lower()
+
+
+def test_partial_six_word_answer_gets_targeted_clarification_without_architecture_jargon():
+    from scoring.schemas import SessionConfig
+
+    session = InterviewSession(
+        InterviewContext(
+            target_role="Accounts Intern",
+            projects=["Vendor Reconciliation"],
+            skills=["Excel"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(
+            difficulty="medium",
+            project_deep_dive_count=1,
+            technical_question_count=2,
+            hr_question_count=1,
+        ),
+    )
+    session.greeting()
+    session.next_question()  # q1 intro
+    session.next_question()  # q2 project 1
+
+    session.accept_answer("I reconciled vendor invoices every month.")
+    follow_up = session.next_question()
+    assert follow_up.count("?") == 1
+    assert "elaborate" in follow_up.lower()
+    assert "architectural steps" not in follow_up.lower()
+
+    # Concise complete 6-word answer advances without unnecessary follow-up
+    backend = InterviewSession(
+        InterviewContext(
+            target_role="Backend Engineer",
+            projects=["Payments Engine"],
+            skills=["Python"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(
+            difficulty="medium",
+            project_deep_dive_count=1,
+            technical_question_count=2,
+            hr_question_count=1,
+        ),
+    )
+    backend.greeting()
+    backend.next_question()  # q1 intro
+    backend.next_question()  # q2 project 1
+    backend.accept_answer("I added retries and reduced errors.")
+    next_turn = backend.next_question()
+    assert "python" in next_turn.lower()
+
+
+def test_question_plan_asks_single_concise_question_per_turn():
+    from agent.session import (
+        BACKEND_QUESTION_POOL,
+        BEHAVIORAL_QUESTION_POOL,
+        FRONTEND_QUESTION_POOL,
+        NON_ENGINEERING_QUESTION_POOL,
+        build_question_plan,
+    )
+    from scoring.schemas import SessionConfig
+
+    for role in ("Backend Engineer", "Frontend Engineer", "Accounts Intern"):
+        plan = build_question_plan(
+            InterviewContext(
+                target_role=role,
+                projects=["Project Alpha", "Project Beta", "Project Gamma"],
+                skills=["Python"],
+                experience=["Acme Corp"],
+            ),
+            SessionConfig(
+                technical_question_count=8,
+                project_deep_dive_count=3,
+                hr_question_count=3,
+            ),
+        )
+        for item in plan:
+            assert item.text.count("?") <= 1, f"Stacked question in {item.id}: {item.text}"
+            assert item.text.endswith(("?", ".")), f"Unexpected ending in {item.id}: {item.text}"
+            assert "what problem did it solve" not in item.text.lower()
+            assert "alternative you rejected" not in item.text.lower()
+            assert "failure handling, testing, and performance" not in item.text.lower()
+
+    for pool in (
+        BACKEND_QUESTION_POOL,
+        FRONTEND_QUESTION_POOL,
+        NON_ENGINEERING_QUESTION_POOL,
+        BEHAVIORAL_QUESTION_POOL,
+    ):
+        for q_text, _ in pool:
+            assert q_text.count("?") <= 1, f"Stacked pool question: {q_text}"
+
+
+def test_follow_up_edge_cases_do_not_reuse_previous_turn_or_misclassify_unsure():
+    from scoring.schemas import SessionConfig
+
+    session = InterviewSession(
+        InterviewContext(
+            target_role="Backend Engineer",
+            projects=["Payments Engine"],
+            skills=["Python"],
+        ),
+        FakeLLM(),
+        config=SessionConfig(difficulty="hard", project_deep_dive_count=1, technical_question_count=2),
+    )
+    session.greeting()
+    session.next_question()  # q1 intro
+    session.accept_answer("I built services.")
+    q1_follow = session.next_question()
+    assert q1_follow == "How does that scale to 1 million users?"
+
+    # Calling next_question without answering the follow-up must not reuse the previous turn
+    q2 = session.next_question()
+    assert "Payments Engine" in q2
+
+    # Calling next_question again with no answer for q2 must advance rather than reuse q1's answer
+    q3 = session.next_question()
+    assert "python" in q3.lower()
+
+    # Unsure detection must not false-positive on 'password' or 'passed'
+    session.accept_answer("I handled password hashing and passed all integration tests.")
+    follow_or_next = session.next_question()
+    assert "scale to 1 million users" in follow_or_next.lower()
+
+    # Whitespace-only target_role falls back cleanly instead of staying blank
+    from agent.session import build_question_plan
+
+    plan = build_question_plan(
+        InterviewContext(target_role="   ", projects=["   "]),
+        SessionConfig(difficulty="medium", role_category="accounts"),
+    )
+    assert "your target role" in plan[0].text.lower()
+    assert "strongest project" in plan[1].text.lower()
 
 

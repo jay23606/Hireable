@@ -79,3 +79,14 @@ def test_invalid_configuration_falls_back_to_medium_defaults():
 
     assert config.difficulty == "medium"
     assert config.focus_topics == []
+
+
+def test_hard_non_engineering_livekit_instructions_omit_scale_and_ide_prompts():
+    context = InterviewContext(target_role="Accounts Intern", skills=["Excel"])
+    config = _session_config_from_metadata({"config": {"difficulty": "hard"}}, context)
+    prompt = _interview_instructions(context, config)
+
+    assert "1 million users" not in prompt
+    assert "Principal Staff Engineer" not in prompt
+    assert "Monaco IDE" not in prompt
+    assert "Ask at most ONE concise follow-up question" in prompt
