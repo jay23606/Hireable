@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
 import { normalizeGithubUsername } from '@/lib/onboarding';
+import {
+  extractJdFacts,
+  verifySourcePhrase,
+  type ExtractedFact,
+  type JdExtractionResult,
+} from '@/lib/jd-extraction';
 
 export const runtime = 'nodejs';
 
@@ -20,28 +26,9 @@ export interface ExtractedIntent {
 
 export interface ParseIntentResponse {
   extracted: ExtractedIntent;
+  jdFacts: JdExtractionResult;
   reply: string;
 }
-
-const COMMON_ROLES = [
-  'Full Stack Developer',
-  'Full Stack Engineer',
-  'Frontend Developer',
-  'Frontend Engineer',
-  'Backend Developer',
-  'Backend Engineer',
-  'Software Development Engineer',
-  'Software Engineer',
-  'DevOps Engineer',
-  'Cloud Engineer',
-  'Data Engineer',
-  'Machine Learning Engineer',
-  'Mobile Developer',
-  'iOS Developer',
-  'Android Developer',
-  'Site Reliability Engineer',
-  'Systems Engineer',
-];
 
 function extractWithHeuristics(
   message: string,
@@ -77,24 +64,10 @@ function extractWithHeuristics(
     extracted.linkedinText = text;
   }
 
-  // 4. Target Role
-  const rolePrefixMatch = text.match(
-    /(?:target(?:ing)?(?:\s+role)?|aspiring|role|position|interested in|looking for(?:\s+a)?|aiming for|want to be a|work as a)[\s:]+([A-Za-z0-9\s/+#.-]+?)(?=[,.]|\band\b|\bwith\b|\bmy\b|$)/i
-  );
-  if (rolePrefixMatch && rolePrefixMatch[1]) {
-    const rawRole = rolePrefixMatch[1].trim();
-    if (rawRole.length >= 3 && rawRole.length <= 40) {
-      extracted.targetRole = rawRole;
-    }
-  }
-
-  if (!extracted.targetRole) {
-    for (const role of COMMON_ROLES) {
-      if (new RegExp(`\\b${role}\\b`, 'i').test(text)) {
-        extracted.targetRole = role;
-        break;
-      }
-    }
+  // 4. Target Role & 10-field JD extraction with verified verbatim provenance
+  const jdFacts = extractJdFacts(text);
+  if (jdFacts.role.status === 'extracted' && jdFacts.role.value) {
+    extracted.targetRole = jdFacts.role.value;
   }
 
   // 5. Project Extraction
@@ -116,10 +89,13 @@ function extractWithHeuristics(
     };
   }
 
-  // 6. Name Extraction (e.g. "My name is John Doe" or "I am Alice")
-  const nameMatch = text.match(/(?:my name is|i am|call me)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
-  if (nameMatch && nameMatch[1]) {
-    extracted.displayName = nameMatch[1].trim();
+  // 6. Name Extraction (require explicit intro phrasing and reject trailing verbs like "looking")
+  const nameMatch = text.match(/(?:my name is|i am|call me)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s*(?:[,.;!]|and|looking|seeking|targeting|applying|from|$))/);
+  if (nameMatch?.[1]) {
+    const candidateName = nameMatch[1].trim();
+    if (!/\b(looking|seeking|interested|applying)\b/i.test(candidateName)) {
+      extracted.displayName = candidateName;
+    }
   }
 
   // Compose friendly assistant reply
@@ -147,7 +123,67 @@ function extractWithHeuristics(
     reply = "I received your message! You can provide your GitHub username, target role (e.g. 'Software Engineer'), LeetCode profile URL, or attach your resume (.pdf or .docx) using the button below.";
   }
 
-  return { extracted, reply };
+  return { extracted, jdFacts, reply };
+}
+
+function sanitizeFact<T>(
+  input: string,
+  candidate: unknown,
+  fallback: ExtractedFact<T>,
+  validateValue: (value: unknown) => T | null,
+): ExtractedFact<T> {
+  if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+    return fallback;
+  }
+  const rec = candidate as Record<string, unknown>;
+  const verifiedSource = verifySourcePhrase(input, rec.sourcePhrase);
+  const validValue = validateValue(rec.value);
+  if (verifiedSource && validValue !== null) {
+    return {
+      value: validValue,
+      status: 'extracted',
+      sourcePhrase: verifiedSource,
+    };
+  }
+  return fallback;
+}
+
+function readNonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function readNonEmptyStringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const cleaned = value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim());
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function mergeVerifiedJdFacts(input: string, llmFacts: unknown, fallback: JdExtractionResult): JdExtractionResult {
+  if (typeof llmFacts !== 'object' || llmFacts === null || Array.isArray(llmFacts)) {
+    return fallback;
+  }
+  const raw = llmFacts as Record<string, unknown>;
+  const allowedCompanyTypes = new Set(['product_based', 'startup', 'service_based', 'other']);
+  const allowedSeniorities = new Set(['intern', 'junior', 'mid', 'senior', 'lead']);
+
+  return {
+    role: sanitizeFact(input, raw.role, fallback.role, readNonEmptyString),
+    company: sanitizeFact(input, raw.company, fallback.company, readNonEmptyString),
+    companyType: sanitizeFact(input, raw.companyType, fallback.companyType, (v) =>
+      typeof v === 'string' && allowedCompanyTypes.has(v) ? (v as JdExtractionResult['companyType']['value']) : null,
+    ),
+    seniority: sanitizeFact(input, raw.seniority, fallback.seniority, (v) =>
+      typeof v === 'string' && allowedSeniorities.has(v) ? (v as JdExtractionResult['seniority']['value']) : null,
+    ),
+    experienceRange: sanitizeFact(input, raw.experienceRange, fallback.experienceRange, readNonEmptyString),
+    responsibilities: sanitizeFact(input, raw.responsibilities, fallback.responsibilities, readNonEmptyStringArray),
+    essentialRequirements: sanitizeFact(input, raw.essentialRequirements, fallback.essentialRequirements, readNonEmptyStringArray),
+    preferredRequirements: sanitizeFact(input, raw.preferredRequirements, fallback.preferredRequirements, readNonEmptyStringArray),
+    location: sanitizeFact(input, raw.location, fallback.location, readNonEmptyString),
+    rounds: sanitizeFact(input, raw.rounds, fallback.rounds, readNonEmptyStringArray),
+  };
 }
 
 async function tryLlmExtraction(
@@ -164,7 +200,7 @@ async function tryLlmExtraction(
   const model = isGroq ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini';
 
   const systemPrompt = `You are an intake assistant for a placement readiness copilot.
-Extract user information from their conversational message into structured JSON with this exact format:
+Extract user information and job description facts from their message into structured JSON:
 {
   "extracted": {
     "targetRole": "Role name or null",
@@ -180,9 +216,21 @@ Extract user information from their conversational message into structured JSON 
       "description": "Short description or null"
     }
   },
-  "reply": "Concise, friendly 1-2 sentence assistant response acknowledging the extracted fields with green checkmark emojis and prompting for missing items (resume, github, role, projects)."
+  "jdFacts": {
+    "role": { "value": "string or null", "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring from user message or null" },
+    "company": { "value": "string or null", "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "companyType": { "value": "product_based|startup|service_based|other|null", "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "seniority": { "value": "intern|junior|mid|senior|lead|null", "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "experienceRange": { "value": "string or null", "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "responsibilities": { "value": ["string"] or null, "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "essentialRequirements": { "value": ["string"] or null, "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "preferredRequirements": { "value": ["string"] or null, "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "location": { "value": "string or null", "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" },
+    "rounds": { "value": ["string"] or null, "status": "extracted|unknown", "sourcePhrase": "exact verbatim substring or null" }
+  },
+  "reply": "Concise, factual 1-2 sentence response acknowledging extracted fields."
 }
-Do not output markdown codeblocks. Return valid JSON only.`;
+Never invent values or sourcePhrases not present verbatim in the input; mark missing fields as status "unknown" with null value and null sourcePhrase. Return valid JSON only.`;
 
   try {
     const res = await fetch(endpoint, {
@@ -207,12 +255,24 @@ Do not output markdown codeblocks. Return valid JSON only.`;
     const content = data.choices?.[0]?.message?.content;
     if (!content) return null;
 
-    const parsed = JSON.parse(content) as ParseIntentResponse;
+    const parsed = JSON.parse(content) as Partial<ParseIntentResponse>;
     if (parsed.extracted && typeof parsed.reply === 'string') {
       if (parsed.extracted.github) {
         parsed.extracted.github = normalizeGithubUsername(parsed.extracted.github);
       }
-      return parsed;
+      const heuristicFacts = extractJdFacts(message);
+      const verifiedJdFacts = mergeVerifiedJdFacts(message, parsed.jdFacts, heuristicFacts);
+      const normalizedExtracted: ExtractedIntent = {
+        ...parsed.extracted,
+        targetRole: verifiedJdFacts.role.status === 'extracted' && verifiedJdFacts.role.value
+          ? verifiedJdFacts.role.value
+          : undefined,
+      };
+      return {
+        extracted: normalizedExtracted,
+        jdFacts: verifiedJdFacts,
+        reply: parsed.reply,
+      };
     }
     return null;
   } catch {
@@ -222,14 +282,25 @@ Do not output markdown codeblocks. Return valid JSON only.`;
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
-    const body = await request.json();
-    const message = typeof body?.message === 'string' ? body.message : '';
-    const current = (typeof body?.current === 'object' && body.current !== null) ? body.current : {};
+    const rawBody: unknown = await request.json().catch(() => null);
+    if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: 'A valid JSON request body is required.' },
+        { status: 400 },
+      );
+    }
+    const body = rawBody as Record<string, unknown>;
+    const message = typeof body.message === 'string' ? body.message : '';
+    const current =
+      typeof body.current === 'object' && body.current !== null && !Array.isArray(body.current)
+        ? (body.current as Record<string, unknown>)
+        : {};
 
     if (!message.trim()) {
       return NextResponse.json({
         extracted: {},
-        reply: "Please type a message or attach a resume to continue.",
+        jdFacts: extractJdFacts(''),
+        reply: 'Please type a role, message, or job description to analyze.',
       });
     }
 

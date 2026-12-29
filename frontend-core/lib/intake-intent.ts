@@ -1,5 +1,6 @@
 import type { ProjectItem } from '@/types';
 import { normalizeGithubUsername } from './onboarding';
+import { extractJdFacts, type JdExtractionResult } from './jd-extraction';
 
 export interface ExtractedIntent {
   targetRole?: string;
@@ -13,6 +14,7 @@ export interface ExtractedIntent {
 
 export interface ParseIntentResult {
   extracted: ExtractedIntent;
+  jdFacts: JdExtractionResult;
   reply: string;
 }
 
@@ -34,15 +36,21 @@ export async function parseConversationalIntent(
       body: JSON.stringify({ message, current }),
     });
     if (res.ok) {
-      const data = (await res.json()) as ParseIntentResult;
-      return data;
+      const data = (await res.json()) as Partial<ParseIntentResult>;
+      const fallbackFacts = extractJdFacts(message);
+      return {
+        extracted: data.extracted ?? {},
+        jdFacts: data.jdFacts ?? fallbackFacts,
+        reply: typeof data.reply === 'string' ? data.reply : 'Extracted details from your input.',
+      };
     }
   } catch {
     // Graceful fallback to client-side heuristics if network error
   }
 
-  // Client-side instant regex fallback
+  // Client-side deterministic extraction fallback
   const text = message.trim();
+  const jdFacts = extractJdFacts(text);
   const extracted: ExtractedIntent = {};
 
   const ghUrlMatch = text.match(/https?:\/\/(?:www\.)?github\.com\/([a-zA-Z0-9_-]+)/i);
@@ -59,38 +67,15 @@ export async function parseConversationalIntent(
     extracted.linkedinText = `LinkedIn Profile: ${liMatch[1]}`;
   }
 
-  const roleMatch = text.match(
-    /(?:target(?:ing)?(?:\s+role)?|aspiring|role|position|interested in|looking for(?:\s+a)?|aiming for|want to be a|work as a)[\s:]+([A-Za-z0-9\s/+#.-]+?)(?=[,.]|\band\b|\bwith\b|\bmy\b|\broles?\b|$)/i
-  );
-  if (roleMatch && roleMatch[1]) {
-    const raw = roleMatch[1].trim();
-    if (raw.length >= 3) extracted.targetRole = raw;
-  }
-
-  if (!extracted.targetRole) {
-    const commonRoles = [
-      'Full Stack Developer',
-      'Full Stack Engineer',
-      'Frontend Developer',
-      'Frontend Engineer',
-      'Backend Developer',
-      'Backend Engineer',
-      'Software Development Engineer',
-      'Software Engineer',
-      'DevOps Engineer',
-      'Data Engineer',
-      'Machine Learning Engineer',
-    ];
-    for (const role of commonRoles) {
-      if (new RegExp(`\\b${role}\\b`, 'i').test(text)) {
-        extracted.targetRole = role;
-        break;
-      }
-    }
+  if (jdFacts.role.status === 'extracted' && jdFacts.role.value) {
+    extracted.targetRole = jdFacts.role.value;
   }
 
   return {
     extracted,
-    reply: 'Understood! I have captured your details and updated your profile in real-time.',
+    jdFacts,
+    reply: jdFacts.role.status === 'extracted'
+      ? `Extracted role "${jdFacts.role.value}" and available JD facts. Review unknowns before starting.`
+      : 'Reviewed your text. Unknown fields are marked clearly—fill or edit them before starting.',
   };
 }

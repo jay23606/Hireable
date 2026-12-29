@@ -65,10 +65,12 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
   };
 
   const handleSelectOther = () => {
+    const typedQuery = searchQuery.trim();
     setIsCustomMode(true);
     setIsOpen(false);
-    // If currently selected value is standard, clear it for custom entry
-    if (STANDARD_ROLES.includes(value as (typeof STANDARD_ROLES)[number])) {
+    if (typedQuery) {
+      onChange(typedQuery);
+    } else if (STANDARD_ROLES.includes(value as (typeof STANDARD_ROLES)[number])) {
       onChange('');
     }
   };
@@ -126,6 +128,12 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search roles..."
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim() && filteredStandardRoles.length === 0) {
+                  e.preventDefault();
+                  handleSelectOther();
+                }
+              }}
               className="h-8 w-full rounded-lg border border-stone-800 bg-stone-900 pl-8 pr-3 text-xs text-stone-200 placeholder:text-stone-400 focus:border-[#D93829] focus:outline-none focus:ring-1 focus:ring-[#D93829]"
             />
           </div>
@@ -145,7 +153,11 @@ export function RoleCombobox({ value, onChange }: RoleComboboxProps) {
             >
               <span className="flex items-center gap-2">
                 <PenLine className="h-3.5 w-3.5 text-red-400 shrink-0" />
-                <span>{OTHER_OPTION}</span>
+                <span className="truncate">
+                  {searchQuery.trim()
+                    ? `Use custom role: "${searchQuery.trim()}"`
+                    : OTHER_OPTION}
+                </span>
               </span>
               {isCustomMode && <Check className="h-3.5 w-3.5 text-red-400 shrink-0" />}
             </button>

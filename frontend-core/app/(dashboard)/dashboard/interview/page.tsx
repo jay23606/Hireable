@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, Building2, Check, Cloud, Code2, Cpu, Loader2, Lock, MessageSquare, Mic2, Plus, Radio, X } from 'lucide-react';
+import { ArrowRight, Bookmark, Briefcase, Building2, Check, Cloud, Code2, Cpu, FileText, Loader2, Lock, MessageSquare, Mic2, Plus, Radio, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,12 +12,24 @@ import { PageHeader } from '@/components/shared/page-header';
 import { useAuthStore } from '@/stores/auth-store';
 import { useProfileStore } from '@/stores/profile-store';
 import { useLiveKitInterviewStore } from '@/stores/livekit-interview-store';
+import { useApplicationStore } from '@/stores/application-store';
+import { supabase } from '@/lib/supabase-client';
+import { DISCOVERED_JOB_COLUMNS, normalizeDiscoveredJobs } from '@/lib/discovered-jobs';
+import { parseConversationalIntent } from '@/lib/intake-intent';
+import {
+  buildPreviewQuestions,
+  extractJdFacts,
+  mergePreviewPlanIntoInstructions,
+  type JdExtractionResult,
+  type PreviewQuestionItem,
+} from '@/lib/jd-extraction';
 import {
   LiveKitApiError,
   createInterviewSession,
   getLiveKitClientConfiguration,
 } from '@/lib/livekit-session';
 import {
+  detectJdRoundSignal,
   extractInterviewSetupDraft,
   normalizeRoundFormat,
   resolveInitialInterviewSetup,
@@ -26,10 +38,13 @@ import {
 } from '@/lib/interview-config';
 import { RoleCombobox } from '@/components/interview/RoleCombobox';
 import { InterviewLimitModal } from '@/components/interview/InterviewLimitModal';
+import { JdFactsPanel } from '@/components/interview/JdFactsPanel';
+import { InterviewPlanPreview } from '@/components/interview/InterviewPlanPreview';
 import { checkRound1Completed } from '@/lib/round-status';
 import type {
   CompanyType,
   Difficulty,
+  DiscoveredJob,
   ExperienceLevel,
   LiveKitSessionRequest,
   RoundFormat,
@@ -111,9 +126,20 @@ function ConfigureInterviewContent() {
   const [customInstructions, setCustomInstructions] = useState(queryCustomInstructions || '');
   const [jobId, setJobId] = useState(queryJobId || '');
   const [isLaunchingRound2, setIsLaunchingRound2] = useState(false);
+  const [intakeMode, setIntakeMode] = useState<'role' | 'jd' | 'vacancy' | 'manual'>('manual');
+  const [intakeText, setIntakeText] = useState('');
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [extractionError, setExtractionError] = useState<string | null>(null);
+  const [jdFacts, setJdFacts] = useState<JdExtractionResult | null>(null);
+  const [savedVacancies, setSavedVacancies] = useState<DiscoveredJob[]>([]);
+  const [vacanciesLoading, setVacanciesLoading] = useState(false);
+  const [vacanciesError, setVacanciesError] = useState<string | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [previewQuestions, setPreviewQuestions] = useState<PreviewQuestionItem[]>([]);
   const [readyToPersistKey, setReadyToPersistKey] = useState<string | null>(null);
   const initializedQueryKeyRef = useRef<string | null>(null);
   const livekitConfiguration = getLiveKitClientConfiguration();
+  const savedApplications = useApplicationStore((state) => state.applications);
 
   const effectiveCompany = targetCompany.trim();
 
@@ -293,12 +319,192 @@ function ConfigureInterviewContent() {
     setTargetRole(value);
   }, []);
 
+  const applyExtractedFacts = useCallback(
+    (facts: JdExtractionResult, rawSourceText?: string) => {
+      setJdFacts(facts);
+      if (facts.role.status === 'extracted' && facts.role.value) {
+        setTargetRole(facts.role.value);
+      }
+      if (facts.company.status === 'extracted' && facts.company.value) {
+        setTargetCompany(facts.company.value);
+      }
+      if (facts.companyType.status === 'extracted' && facts.companyType.value) {
+        setCompanyType(facts.companyType.value);
+      }
+      if (facts.seniority.status === 'extracted' && facts.seniority.value) {
+        const seniorityMap: Record<string, ExperienceLevel> = {
+          intern: 'internship',
+          junior: 'entry_level',
+          mid: 'one_to_three',
+          senior: 'three_plus',
+          lead: 'three_plus',
+        };
+        const mapped = seniorityMap[facts.seniority.value];
+        if (mapped) setExperienceLevel(mapped);
+      }
+      if (facts.essentialRequirements.status === 'extracted' && facts.essentialRequirements.value) {
+        setTopics((current) =>
+          Array.from(new Set([...facts.essentialRequirements.value!, ...current])).slice(0, 8),
+        );
+      }
+      if (rawSourceText && rawSourceText.trim()) {
+        setJobDescription(rawSourceText.trim());
+        const signal = detectJdRoundSignal(rawSourceText);
+        if (signal === 'no_coding') setRoundFormat('viva_only');
+        else if (signal === 'coding_stated') setRoundFormat('coding_only');
+        else if (signal === 'viva_then_coding') setRoundFormat('viva_then_coding');
+      }
+    },
+    [],
+  );
+
+  const handleAnalyzeIntake = useCallback(async () => {
+    const cleaned = intakeText.trim();
+    if (!cleaned) {
+      setExtractionError('Enter a role or paste a job description before analyzing.');
+      return;
+    }
+    setExtractionError(null);
+    setIsExtracting(true);
+    try {
+      const result = await parseConversationalIntent(cleaned, {
+        targetRole: targetRole.trim() || undefined,
+      });
+      const resolvedFacts = result.jdFacts ?? extractJdFacts(cleaned);
+      applyExtractedFacts(resolvedFacts, intakeMode === 'jd' ? cleaned : undefined);
+      toast.success('Extracted available facts. Unknown fields are marked clearly.');
+    } catch (error) {
+      const fallback = extractJdFacts(cleaned);
+      applyExtractedFacts(fallback, intakeMode === 'jd' ? cleaned : undefined);
+      setExtractionError(
+        error instanceof Error
+          ? `Remote analyzer unavailable; used local extraction (${error.message}).`
+          : 'Remote analyzer unavailable; used local extraction.',
+      );
+    } finally {
+      setIsExtracting(false);
+    }
+  }, [applyExtractedFacts, intakeMode, intakeText, targetRole]);
+
+  useEffect(() => {
+    if (intakeMode !== 'vacancy') return;
+    let active = true;
+
+    const loadVacancies = async () => {
+      setVacanciesLoading(true);
+      setVacanciesError(null);
+      try {
+        if (user?.id) {
+          void useApplicationStore.getState().hydrate(user.id);
+        }
+        let query = supabase
+          .from('discovered_jobs')
+          .select(DISCOVERED_JOB_COLUMNS)
+          .eq('publication_status', 'published')
+          .order('posted_at', { ascending: false })
+          .limit(20);
+        if (user?.id) {
+          query = query.or(`student_id.eq.${user.id},student_id.is.null,is_msot_post.eq.true`);
+        } else {
+          query = query.or('student_id.is.null,is_msot_post.eq.true');
+        }
+        const { data, error } = await query;
+        if (!active) return;
+        if (error) {
+          setVacanciesError(`Could not load published vacancies: ${error.message}`);
+          setSavedVacancies([]);
+        } else {
+          setSavedVacancies(normalizeDiscoveredJobs(data));
+        }
+      } catch (err) {
+        if (!active) return;
+        setVacanciesError(err instanceof Error ? err.message : 'Unable to load vacancies.');
+        setSavedVacancies([]);
+      } finally {
+        if (active) setVacanciesLoading(false);
+      }
+    };
+
+    void loadVacancies();
+    return () => {
+      active = false;
+    };
+  }, [intakeMode, user?.id]);
+
+  const handleSelectDiscoveredVacancy = (job: DiscoveredJob) => {
+    setJobId(job.id);
+    setTargetRole(job.title);
+    setTargetCompany(job.company);
+    if (job.required_skills.length > 0) {
+      setTopics(job.required_skills.slice(0, 8));
+    }
+    const jdText = [
+      `Role: ${job.title}`,
+      `Company: ${job.company}`,
+      job.location ? `Location: ${job.location}` : '',
+      job.description || '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    setJobDescription(jdText);
+    const facts = extractJdFacts(jdText);
+    setJdFacts(facts);
+    const signal = detectJdRoundSignal(jdText);
+    if (signal === 'no_coding') setRoundFormat('viva_only');
+    else if (signal === 'coding_stated') setRoundFormat('coding_only');
+    else if (signal === 'viva_then_coding') setRoundFormat('viva_then_coding');
+    toast.success(`Loaded "${job.title}" at ${job.company}. Review extracted facts before starting.`);
+  };
+
+  const handleSelectSavedApplication = (app: {
+    id: string;
+    jobId?: string;
+    company: string;
+    jobTitle: string;
+    notes?: string;
+  }) => {
+    setJobId(app.jobId || '');
+    setTargetRole(app.jobTitle);
+    setTargetCompany(app.company);
+    const jdText = [`Role: ${app.jobTitle}`, `Company: ${app.company}`, app.notes || '']
+      .filter(Boolean)
+      .join('\n');
+    setJobDescription(jdText);
+    setJdFacts(extractJdFacts(jdText));
+    toast.success(`Loaded saved vacancy "${app.jobTitle}" at ${app.company}.`);
+  };
+
   const handleStartClick = () => {
     if (isLocked || interviewCredits <= 0) {
       setShowPaywallModal(true);
       return;
     }
-    void begin();
+    const normalizedTargetRole = targetRole.trim();
+    if (!normalizedTargetRole) {
+      toast.error('Please select or enter a target role before previewing.');
+      return;
+    }
+    if (!user) {
+      toast.error('Your session has expired. Please sign in again.');
+      return;
+    }
+    const currentFacts = jobDescription.trim()
+      ? (jdFacts ?? extractJdFacts(jobDescription))
+      : jdFacts;
+    if (currentFacts && !jdFacts) {
+      setJdFacts(currentFacts);
+    }
+    setPreviewQuestions(
+      buildPreviewQuestions({
+        targetRole: normalizedTargetRole,
+        topics: resolveInterviewFocusTopics(normalizedTargetRole, topics),
+        jdFacts: currentFacts,
+        roundFormat,
+        durationMinutes,
+        difficulty,
+      }),
+    );
+    setShowPreview(true);
   };
 
   const begin = async () => {
@@ -332,7 +538,11 @@ function ConfigureInterviewContent() {
     const normalizedDuration: 15 | 20 = durationMinutes === 20 ? 20 : 15;
     const normalizedCompany = targetCompany.trim() || undefined;
     const normalizedJd = jobDescription.trim() || undefined;
-    const normalizedInstructions = customInstructions.trim() || undefined;
+    const mergedInstructions = mergePreviewPlanIntoInstructions(
+      customInstructions,
+      previewQuestions,
+    );
+    const normalizedInstructions = mergedInstructions || undefined;
     const normalizedJobId = jobId.trim() || undefined;
 
     useLiveKitInterviewStore.getState().saveSetupDraft({
@@ -421,10 +631,180 @@ function ConfigureInterviewContent() {
         title="Interview studio"
         description={
           user
-            ? 'Choose an oral viva (with or without coding), a direct coding IDE session, or both—matched to your job description or preference.'
+            ? 'Enter a role, paste a JD, pick a saved vacancy, or customize manually—then review your editable plan before using a credit.'
             : 'Preview Mode: Sign in to practice oral vivas, direct coding IDE sessions, or both based on your target role.'
         }
       />
+
+      {/* 4-Mode Intake Panel */}
+      <section className="rounded-2xl border border-stone-800 bg-[#28201E] p-4 md:p-5 space-y-4">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Interview intake source">
+          {(
+            [
+              { id: 'role' as const, label: 'Enter Role', icon: Briefcase },
+              { id: 'jd' as const, label: 'Paste JD', icon: FileText },
+              { id: 'vacancy' as const, label: 'Saved Vacancy', icon: Bookmark },
+              { id: 'manual' as const, label: 'Customize Manually', icon: SlidersHorizontal },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = intakeMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`intake-tab-${tab.id}`}
+                onClick={() => {
+                  setIntakeMode(tab.id);
+                  setExtractionError(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-[#D93829] bg-[#D93829]/15 text-stone-100'
+                    : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {(intakeMode === 'role' || intakeMode === 'jd') && (
+          <div className="space-y-2.5">
+            {intakeMode === 'role' ? (
+              <Input
+                data-testid="intake-role-input"
+                value={intakeText}
+                onChange={(event) => setIntakeText(event.target.value)}
+                placeholder="e.g. Accounts Intern, or Priya looking for Backend Engineer role"
+                className="border-stone-800 bg-stone-900 text-stone-100 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+              />
+            ) : (
+              <Textarea
+                data-testid="intake-jd-textarea"
+                rows={4}
+                value={intakeText}
+                onChange={(event) => setIntakeText(event.target.value)}
+                placeholder="Paste the full job description here (company, responsibilities, requirements, location, rounds)..."
+                className="border-stone-800 bg-stone-900 text-xs text-stone-100 placeholder:text-stone-400 focus-visible:border-[#D93829] focus-visible:ring-[#D93829]"
+              />
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-stone-400">
+                Extracted facts display verbatim source phrases; anything missing is marked Unknown.
+              </p>
+              <Button
+                type="button"
+                data-testid="analyze-intake-button"
+                disabled={isExtracting}
+                onClick={() => void handleAnalyzeIntake()}
+                className="rounded-lg border border-[#D93829]/40 bg-[#D93829]/15 px-3.5 py-1.5 text-xs font-semibold text-stone-100 hover:bg-[#D93829]/25"
+              >
+                {isExtracting ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5 text-red-400" />
+                )}
+                {intakeMode === 'jd' ? 'Extract JD Facts' : 'Analyze Role'}
+              </Button>
+            </div>
+            {extractionError && (
+              <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200">
+                {extractionError}
+              </p>
+            )}
+          </div>
+        )}
+
+        {intakeMode === 'vacancy' && (
+          <div className="space-y-3" data-testid="saved-vacancy-picker">
+            {vacanciesLoading && (
+              <p className="flex items-center gap-2 text-xs text-stone-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading saved &amp; published vacancies...
+              </p>
+            )}
+            {vacanciesError && (
+              <p role="alert" className="rounded-lg border border-red-900/40 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+                {vacanciesError}
+              </p>
+            )}
+            {savedApplications.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-stone-300">Your tracker vacancies</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {savedApplications.slice(0, 6).map((app) => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      onClick={() => handleSelectSavedApplication(app)}
+                      className="rounded-lg border border-stone-800 bg-stone-900/80 p-2.5 text-left transition-colors hover:border-[#D93829]/60"
+                    >
+                      <p className="text-xs font-semibold text-stone-100">{app.jobTitle}</p>
+                      <p className="text-[11px] text-stone-400">{app.company} &middot; {app.status}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {savedVacancies.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-stone-300">Published job listings</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {savedVacancies.slice(0, 6).map((job) => (
+                    <button
+                      key={job.id}
+                      type="button"
+                      onClick={() => handleSelectDiscoveredVacancy(job)}
+                      className="rounded-lg border border-stone-800 bg-stone-900/80 p-2.5 text-left transition-colors hover:border-[#D93829]/60"
+                    >
+                      <p className="text-xs font-semibold text-stone-100">{job.title}</p>
+                      <p className="text-[11px] text-stone-400">
+                        {job.company}{job.location ? ` · ${job.location}` : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : !vacanciesLoading && !vacanciesError && savedApplications.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-stone-800 px-3 py-4 text-center text-xs text-stone-400">
+                No saved or published vacancies found. Paste a JD or customize manually instead.
+              </p>
+            ) : null}
+          </div>
+        )}
+
+        {jdFacts && !showPreview && <JdFactsPanel facts={jdFacts} />}
+      </section>
+
+      {showPreview ? (
+        <InterviewPlanPreview
+          targetRole={targetRole}
+          targetCompany={targetCompany}
+          difficulty={difficulty}
+          durationMinutes={durationMinutes}
+          roundFormat={roundFormat}
+          mode={mode}
+          provider={provider}
+          customInstructions={customInstructions}
+          isCodingOnly={isCodingOnly}
+          isPremium={isPremium}
+          interviewCredits={interviewCredits}
+          isSubmitting={isCreating || isLaunchingRound2}
+          jdFacts={jdFacts}
+          questions={previewQuestions}
+          onTargetRoleChange={setTargetRole}
+          onTargetCompanyChange={setTargetCompany}
+          onCustomInstructionsChange={setCustomInstructions}
+          onQuestionsChange={setPreviewQuestions}
+          onBack={() => setShowPreview(false)}
+          onConfirmStart={() => void begin()}
+        />
+      ) : (
+        <>
 
       {effectiveCompany && (
         <div className="flex items-center justify-between rounded-2xl border border-[#D93829]/40 bg-[#D93829]/10 p-5">
@@ -898,24 +1278,9 @@ function ConfigureInterviewContent() {
               ) : null}
               {isLocked ? (
                 <>Start Interview</>
-              ) : isCodingOnly ? (
-                <>
-                  <Code2 className="mr-2 h-4 w-4" />
-                  Launch coding IDE{!isRound1Done ? ' (Direct)' : ''}
-                </>
-              ) : isVivaOnly ? (
-                <>
-                  Begin viva (No coding)
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </>
-              ) : roundPlan.resolvedMode === 'viva_then_coding' ? (
-                <>
-                  Begin viva (Step 1 of 2)
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </>
               ) : (
                 <>
-                  Begin interview
+                  Preview Interview Plan
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </>
               )}
@@ -923,6 +1288,8 @@ function ConfigureInterviewContent() {
           )}
         </div>
       </section>
+      </>
+      )}
 
       {/* Paywall Modal for Exhausted Free Tier */}
       <InterviewLimitModal
