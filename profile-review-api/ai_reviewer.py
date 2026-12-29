@@ -89,6 +89,8 @@ class ReviewResult(BaseModel):
     )
     spelling_grammar_issues: list[str] = Field(default_factory=list)
     specific_fixes: list[str] = Field(default_factory=list)
+    fetched_at: str | None = None
+    cache_hit: bool = False
 
 
 class GithubReview(BaseModel):
@@ -101,6 +103,8 @@ class GithubReview(BaseModel):
     has_architecture_diagrams: bool = Field(default=False, description="Whether READMEs contain architecture or system workflow diagrams")
     code_quality_score: int = Field(default=0, ge=0, le=100, description="Score based on structure, linters, CI, and tests")
     specific_fixes: list[str] = Field(default_factory=list)
+    fetched_at: str | None = None
+    cache_hit: bool = False
 
 
 class LinkedInReviewResult(BaseModel):
@@ -118,6 +122,8 @@ class LinkedInReviewResult(BaseModel):
     specific_fixes: list[str] = Field(
         default_factory=list, description="Specific actionable fixes to improve LinkedIn profile"
     )
+    fetched_at: str | None = None
+    cache_hit: bool = False
 
 
 class ReviewBackendError(RuntimeError):
@@ -548,6 +554,9 @@ Provide actionable, high-standard recommendations in specific_fixes. Return only
 
 
 def evaluate_github(github_data: Mapping[str, object]) -> GithubReview:
+    raw_fetched_at = github_data.get("fetched_at")
+    fetched_at = raw_fetched_at if isinstance(raw_fetched_at, str) and raw_fetched_at else None
+    cache_hit = bool(github_data.get("cache_hit", False))
     prompt = ChatPromptTemplate.from_messages(
         [
             (
@@ -579,6 +588,8 @@ Return only the GithubReview schema.""",
             review.score = min(review.score, 50)
             if not any("capped at 50" in f.lower() for f in review.specific_fixes):
                 review.specific_fixes.insert(0, "[Score Capped at 50/100] Repositories lack Unit Tests, CI/CD pipelines, or README Architecture Diagrams. Top-tier SDE standards require automated test suites, CI/CD, and architecture diagrams.")
+        review.fetched_at = fetched_at
+        review.cache_hit = cache_hit
         return review
     except ReviewBackendError:
         repositories = github_data.get("repositories", [])
@@ -595,6 +606,8 @@ Return only the GithubReview schema.""",
                 specific_fixes=[
                     "[Score Capped at 50/100] No public repositories found. Add publicly visible source code repositories with unit tests, CI/CD pipelines, architecture diagrams, and dependency manifests.",
                 ],
+                fetched_at=fetched_at,
+                cache_hit=cache_hit,
             )
 
         repo_scores: list[float] = []
@@ -683,6 +696,8 @@ Return only the GithubReview schema.""",
             has_architecture_diagrams=has_diagram_any,
             code_quality_score=quality_score,
             specific_fixes=fixes,
+            fetched_at=fetched_at,
+            cache_hit=cache_hit,
         )
 
 

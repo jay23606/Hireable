@@ -1,8 +1,14 @@
+import copy
+import hashlib
+import json
 import os
 import re
+import threading
 import time
+from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, TypeVar
 
 from github import Auth, Github, GithubException, RateLimitExceededException, UnknownObjectException
 from github.Repository import Repository
@@ -59,9 +65,260 @@ SECRET_PATTERNS = {
     ),
 }
 
-# 15-minute in-memory cache for inspected profiles to conserve rate limits
-_PROFILE_CACHE: dict[str, tuple[float, dict[str, object]]] = {}
-_CACHE_TTL_SECONDS = 900.0
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return min(maximum, max(minimum, int(raw)))
+    except ValueError:
+        return default
+
+
+@dataclass
+class _RepoCacheEntry:
+    data: dict[str, object]
+    fetched_at: str
+    cached_at: float
+    pushed_at: str | None
+    updated_at: str | None
+    default_branch: str | None
+    etag: str | None
+    commits_etag: str | None
+    head_sha: str | None
+    contents_digest: str | None
+    has_pinned_topic: bool
+
+
+_T = TypeVar("_T")
+_CACHE_LOCK = threading.RLock()
+_PROFILE_CACHE_MAX_SIZE = _env_int("GITHUB_PROFILE_CACHE_MAX_SIZE", 128, minimum=1, maximum=10000)
+_REPO_CACHE_MAX_SIZE = _env_int("GITHUB_REPO_CACHE_MAX_SIZE", 512, minimum=1, maximum=50000)
+
+# Bounded LRU caches for GitHub profiles and per-repo inspection results
+_PROFILE_CACHE: OrderedDict[str, dict[str, object]] = OrderedDict()
+_REPO_CACHE: OrderedDict[str, _RepoCacheEntry] = OrderedDict()
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _lru_get(cache: OrderedDict[str, _T], key: str) -> _T | None:
+    with _CACHE_LOCK:
+        value = cache.get(key)
+        if value is not None:
+            cache.move_to_end(key)
+        return value
+
+
+def _lru_set(cache: OrderedDict[str, _T], key: str, value: _T, max_size: int) -> None:
+    limit = max(1, max_size)
+    with _CACHE_LOCK:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > limit:
+            cache.popitem(last=False)
+
+
+def clear_github_caches() -> None:
+    with _CACHE_LOCK:
+        _PROFILE_CACHE.clear()
+        _REPO_CACHE.clear()
+
+
+def _normalize_timestamp(value: object) -> str | None:
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _parse_iso_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def _extract_etag_from_headers(headers: object) -> str | None:
+    if not isinstance(headers, dict):
+        return None
+    for key, val in headers.items():
+        if isinstance(key, str) and key.lower() == "etag" and isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _extract_repo_etag(repository: object) -> str | None:
+    direct = getattr(repository, "etag", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    return _extract_etag_from_headers(getattr(repository, "raw_headers", None))
+
+
+def _repo_cache_key(owner: str, repository: object) -> str:
+    full_name = getattr(repository, "full_name", None)
+    if isinstance(full_name, str) and full_name.strip():
+        return full_name.strip().lower()
+    repo_name = getattr(repository, "name", "")
+    name_str = repo_name.strip() if isinstance(repo_name, str) else ""
+    return f"{owner}/{name_str}".lower()
+
+
+def _compute_contents_digest(items: list[object]) -> str:
+    entries: list[tuple[str, str, str, int]] = []
+    for item in items:
+        item_name = getattr(item, "name", "")
+        item_type = getattr(item, "type", "file")
+        item_sha = getattr(item, "sha", "")
+        item_size = getattr(item, "size", 0)
+        entries.append((
+            item_name if isinstance(item_name, str) else "",
+            item_type if isinstance(item_type, str) else "file",
+            item_sha if isinstance(item_sha, str) else "",
+            item_size if isinstance(item_size, int) and not isinstance(item_size, bool) else 0,
+        ))
+    entries.sort()
+    payload = json.dumps(entries, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    return default
+
+
+def _safe_str_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _fetch_remote_commits_conditional(
+    repository: object,
+    branch: str | None,
+    if_none_match: str | None,
+) -> tuple[str, str | None, str | None, list[object] | None]:
+    """Use PyGithub's requester for conditional ETag commit checks (304 consumes no quota).
+
+    Returns (status_kind, head_sha, new_etag, raw_commit_dicts_or_none).
+    status_kind in {"not_modified", "ok", "rate_limited", "empty", "unavailable"}.
+    """
+    full_name = getattr(repository, "full_name", None)
+    requester = getattr(repository, "_requester", None)
+    request_json = getattr(requester, "requestJson", None) if requester is not None else None
+    if not (isinstance(full_name, str) and full_name.strip() and callable(request_json)):
+        return "unavailable", None, None, None
+
+    params: dict[str, object] = {"per_page": 10}
+    if branch:
+        params["sha"] = branch
+    headers: dict[str, str] = {}
+    if if_none_match:
+        headers["If-None-Match"] = if_none_match
+
+    try:
+        response = request_json(
+            "GET",
+            f"/repos/{full_name.strip()}/commits",
+            parameters=params,
+            headers=headers or None,
+        )
+    except (RateLimitExceededException, GithubException) as exc:
+        status_code = getattr(exc, "status", None)
+        if status_code in (403, 429) or "rate limit" in str(exc).lower():
+            return "rate_limited", None, None, None
+        if status_code == 409:
+            return "empty", None, None, None
+        return "unavailable", None, None, None
+    except Exception:
+        return "unavailable", None, None, None
+
+    if not isinstance(response, tuple) or len(response) != 3:
+        return "unavailable", None, None, None
+    status_code, resp_headers, raw_body = response
+    if not isinstance(status_code, int) or not isinstance(resp_headers, dict):
+        return "unavailable", None, None, None
+
+    new_etag = _extract_etag_from_headers(resp_headers) or if_none_match
+    if status_code == 304:
+        return "not_modified", None, new_etag, None
+    if status_code in (403, 429):
+        return "rate_limited", None, None, None
+    if status_code == 409:
+        return "empty", None, new_etag, None
+    if status_code != 200:
+        return "unavailable", None, None, None
+
+    parsed: object = None
+    if isinstance(raw_body, str) and raw_body.strip():
+        try:
+            parsed = json.loads(raw_body)
+        except json.JSONDecodeError:
+            return "unavailable", None, None, None
+    elif isinstance(raw_body, (list, dict)):
+        parsed = raw_body
+
+    raw_items: list[object] = []
+    if isinstance(parsed, list):
+        raw_items = parsed
+    elif isinstance(parsed, dict):
+        raw_items = [parsed]
+    else:
+        return "empty", None, new_etag, None
+
+    if not raw_items:
+        return "empty", None, new_etag, []
+
+    first = raw_items[0]
+    head_sha: str | None = None
+    if isinstance(first, dict):
+        sha_val = first.get("sha")
+        if isinstance(sha_val, str) and sha_val.strip():
+            head_sha = sha_val.strip()
+    return "ok", head_sha, new_etag, raw_items
+
+
+def _clone_repo_result(
+    entry: _RepoCacheEntry,
+    repository: object,
+    pinned_names: Optional[set[str]],
+    now_utc: datetime,
+    cache_hit: bool,
+) -> dict[str, object]:
+    cloned = copy.deepcopy(entry.data)
+    repo_name = cloned.get("name", "")
+    repo_name_str = repo_name if isinstance(repo_name, str) else ""
+    stars = _safe_int(getattr(repository, "stargazers_count", cloned.get("stars", 0)), _safe_int(cloned.get("stars", 0)))
+    forks = _safe_int(getattr(repository, "forks_count", cloned.get("forks", 0)), _safe_int(cloned.get("forks", 0)))
+    description = _safe_str_or_none(getattr(repository, "description", cloned.get("description")))
+    language = _safe_str_or_none(getattr(repository, "language", cloned.get("language")))
+    is_fork_raw = getattr(repository, "fork", cloned.get("is_fork", False))
+    is_fork = bool(is_fork_raw) if isinstance(is_fork_raw, bool) else bool(cloned.get("is_fork", False))
+
+    cloned["stars"] = stars
+    cloned["forks"] = forks
+    cloned["description"] = description
+    cloned["language"] = language
+    cloned["is_fork"] = is_fork
+    cloned["is_pinned"] = bool((pinned_names and repo_name_str in pinned_names) or entry.has_pinned_topic or stars >= 3)
+
+    pushed_dt = _parse_iso_datetime(entry.pushed_at)
+    if pushed_dt is not None:
+        days_since_push = (now_utc - pushed_dt).days
+        cloned["days_since_push"] = days_since_push
+        cloned["has_recent_activity"] = days_since_push <= 90
+
+    cloned["fetched_at"] = entry.fetched_at
+    cloned["cache_hit"] = cache_hit
+    return cloned
 
 
 def _repository_limit() -> int:
@@ -80,13 +337,53 @@ def _scan_text_for_secrets(content: str) -> list[str]:
     return detected
 
 
-def _inspect_repository(
-    repository: Repository, pinned_names: Optional[set[str]] = None
-) -> dict[str, object]:
+def _commit_fields(commit: object) -> tuple[str, str, list[object]]:
+    if isinstance(commit, dict):
+        commit_obj = commit.get("commit")
+        msg = commit_obj.get("message", "") if isinstance(commit_obj, dict) else commit.get("message", "")
+        sha = commit.get("sha", "commit")
+        files = commit.get("files")
+        return (
+            msg if isinstance(msg, str) else "",
+            sha if isinstance(sha, str) and sha else "commit",
+            files if isinstance(files, list) else [],
+        )
+    msg = getattr(getattr(commit, "commit", None), "message", "") or getattr(commit, "message", "")
+    sha = getattr(commit, "sha", "commit")
+    files = getattr(commit, "files", None)
+    return (
+        msg if isinstance(msg, str) else "",
+        sha if isinstance(sha, str) and sha else "commit",
+        list(files) if files else [],
+    )
+
+
+def _file_fields(file_obj: object) -> tuple[str, str]:
+    if isinstance(file_obj, dict):
+        fname = file_obj.get("filename", "")
+        patch = file_obj.get("patch", "")
+        return (fname if isinstance(fname, str) else "", patch if isinstance(patch, str) else "")
+    fname = getattr(file_obj, "filename", "")
+    patch = getattr(file_obj, "patch", "")
+    return (fname if isinstance(fname, str) else "", patch if isinstance(patch, str) else "")
+
+
+def _inspect_repository_with_meta(
+    repository: Repository,
+    pinned_names: Optional[set[str]] = None,
+    *,
+    prefetched_contents: Optional[list[object]] = None,
+    prefetched_contents_available: bool = False,
+    prefetched_commits: Optional[list[object]] = None,
+    prefetched_commits_available: bool = False,
+) -> tuple[dict[str, object], dict[str, object]]:
     has_readme = False
     readme_length = 0
     inspection_errors: list[str] = []
     readme_text = ""
+    had_fetch_error = False
+    contents_digest: str | None = None
+    head_sha: str | None = None
 
     try:
         readme = repository.get_readme()
@@ -97,6 +394,7 @@ def _inspect_repository(
     except UnknownObjectException:
         pass
     except GithubException as exc:
+        had_fetch_error = True
         inspection_errors.append(f"README check failed: {getattr(exc, 'status', 'error')}")
     except Exception:
         pass
@@ -104,8 +402,12 @@ def _inspect_repository(
     top_level_files: list[str] = []
     top_level_directories: list[str] = []
     try:
-        contents = repository.get_contents("")
-        content_items = contents if isinstance(contents, list) else [contents]
+        if prefetched_contents_available:
+            content_items = prefetched_contents if prefetched_contents is not None else []
+        else:
+            contents = repository.get_contents("")
+            content_items = list(contents) if isinstance(contents, list) else [contents]
+        contents_digest = _compute_contents_digest(content_items)
         for item in content_items:
             item_type = getattr(item, "type", "file")
             item_name = getattr(item, "name", "")
@@ -114,6 +416,7 @@ def _inspect_repository(
             else:
                 top_level_files.append(item_name)
     except GithubException as exc:
+        had_fetch_error = True
         inspection_errors.append(f"Structure check failed: {getattr(exc, 'status', 'error')}")
     except Exception:
         pass
@@ -128,15 +431,19 @@ def _inspect_repository(
     topics: list[str] = []
     try:
         if hasattr(repository, "get_topics"):
-            topics = repository.get_topics() or []
+            raw_topics = repository.get_topics() or []
+            if isinstance(raw_topics, list):
+                topics = [t for t in raw_topics if isinstance(t, str)]
     except Exception:
         pass
 
     repo_name = getattr(repository, "name", "")
+    has_pinned_topic = "pinned" in topics
+    stars = _safe_int(getattr(repository, "stargazers_count", 0))
     is_pinned = bool(
         (pinned_names and repo_name in pinned_names)
-        or ("pinned" in topics)
-        or getattr(repository, "stargazers_count", 0) >= 3
+        or has_pinned_topic
+        or stars >= 3
     )
 
     # 2. Recent Commit Activity Check (last 90 days)
@@ -163,39 +470,44 @@ def _inspect_repository(
 
     # History-aware secret inspection across recent commits
     history_secrets: list[str] = []
-    if hasattr(repository, "get_commits"):
+    if prefetched_commits_available or hasattr(repository, "get_commits"):
         try:
-            commits = repository.get_commits()
-            commit_list = []
-            for i, c in enumerate(commits):
-                if i >= 10:
-                    break
-                commit_list.append(c)
+            if prefetched_commits_available:
+                commit_list = (prefetched_commits or [])[:10]
+            else:
+                commits = repository.get_commits()
+                commit_list = []
+                for i, c in enumerate(commits):
+                    if i >= 10:
+                        break
+                    commit_list.append(c)
+
+            if commit_list:
+                _, first_sha, _ = _commit_fields(commit_list[0])
+                if first_sha and first_sha != "commit":
+                    head_sha = first_sha
 
             for commit in commit_list:
-                msg = getattr(getattr(commit, "commit", None), "message", "") or getattr(commit, "message", "")
-                sha_short = getattr(commit, "sha", "commit")[:7]
-                if re.search(r"(?i)\b(secret|token|api[_-]?key|password|credentials?|\.env)\b", msg):
+                msg, sha_full, files = _commit_fields(commit)
+                sha_short = sha_full[:7]
+                if msg and re.search(r"(?i)\b(secret|token|api[_-]?key|password|credentials?|\.env)\b", msg):
                     if re.search(r"(?i)\b(revert|remove|fix|leaked|accidental|deleted?|rotate)\b", msg):
                         history_secrets.append(
                             f"Commit '{sha_short}: {msg.strip().splitlines()[0]}' in git history indicates previously committed secrets."
                         )
 
-                files = getattr(commit, "files", None)
-                if files:
-                    for f in files:
-                        fname = getattr(f, "filename", "")
-                        fname_lower = fname.lower()
-                        if fname_lower in SENSITIVE_FILES or fname_lower.endswith((".env", ".pem", ".key")):
-                            history_secrets.append(f"Sensitive file '{fname}' in commit {sha_short} history.")
-                        patch = getattr(f, "patch", "")
-                        if patch:
-                            additions = "\n".join(
-                                l for l in patch.splitlines() if l.startswith("+") and not l.startswith("+++")
-                            )
-                            patch_secrets = _scan_text_for_secrets(additions)
-                            for ps in patch_secrets:
-                                history_secrets.append(f"Exposed {ps} in commit {sha_short} diff.")
+                for f in files:
+                    fname, patch = _file_fields(f)
+                    fname_lower = fname.lower()
+                    if fname_lower in SENSITIVE_FILES or fname_lower.endswith((".env", ".pem", ".key")):
+                        history_secrets.append(f"Sensitive file '{fname}' in commit {sha_short} history.")
+                    if patch:
+                        additions = "\n".join(
+                            l for l in patch.splitlines() if l.startswith("+") and not l.startswith("+++")
+                        )
+                        patch_secrets = _scan_text_for_secrets(additions)
+                        for ps in patch_secrets:
+                            history_secrets.append(f"Exposed {ps} in commit {sha_short} diff.")
         except (GithubException, AssertionError, AttributeError, Exception):
             pass
 
@@ -361,12 +673,12 @@ def _inspect_repository(
         code_quality_score += 10
     code_quality_score = min(100, code_quality_score)
 
-    return {
+    repo_data: dict[str, object] = {
         "name": repo_name,
         "description": getattr(repository, "description", None),
         "language": getattr(repository, "language", None),
-        "stars": getattr(repository, "stargazers_count", 0),
-        "forks": getattr(repository, "forks_count", 0),
+        "stars": stars,
+        "forks": _safe_int(getattr(repository, "forks_count", 0)),
         "is_fork": getattr(repository, "fork", False),
         "is_pinned": is_pinned,
         "has_recent_activity": has_recent_activity,
@@ -400,9 +712,29 @@ def _inspect_repository(
         },
         "inspection_errors": inspection_errors,
     }
+    meta: dict[str, object] = {
+        "head_sha": head_sha,
+        "contents_digest": contents_digest,
+        "has_pinned_topic": has_pinned_topic,
+        "had_fetch_error": had_fetch_error,
+    }
+    return repo_data, meta
 
 
-def _base_github_error_profile(username: str, reason: str = "GitHub profile not found or invalid username.") -> dict[str, object]:
+def _inspect_repository(
+    repository: Repository, pinned_names: Optional[set[str]] = None
+) -> dict[str, object]:
+    repo_data, _ = _inspect_repository_with_meta(repository, pinned_names=pinned_names)
+    return repo_data
+
+
+def _base_github_error_profile(
+    username: str,
+    reason: str = "GitHub profile not found or invalid username.",
+    *,
+    fetched_at: str | None = None,
+    cache_hit: bool = False,
+) -> dict[str, object]:
     return {
         "username": username,
         "name": None,
@@ -423,6 +755,8 @@ def _base_github_error_profile(username: str, reason: str = "GitHub profile not 
         "score": 0,
         "reason": reason,
         "error": reason,
+        "fetched_at": fetched_at or _utc_now_iso(),
+        "cache_hit": cache_hit,
     }
 
 
@@ -468,16 +802,204 @@ def extract_github_username(url_or_username: str) -> str:
     return raw
 
 
+def _resolve_repository_with_cache(
+    owner: str,
+    repository: Repository,
+    pinned_names: Optional[set[str]],
+    now_utc: datetime,
+    now_ts: float,
+    now_iso: str,
+    force_refresh: bool,
+) -> tuple[dict[str, object], bool, bool]:
+    """Validate a single repository via SHA/ETag/contents digest and re-inspect only if changed.
+
+    Returns (repo_dict, cache_hit, rate_limited).
+    """
+    repo_key = _repo_cache_key(owner, repository)
+    cached_entry = _lru_get(_REPO_CACHE, repo_key)
+
+    current_pushed_at = _normalize_timestamp(getattr(repository, "pushed_at", None))
+    current_updated_at = _normalize_timestamp(getattr(repository, "updated_at", None))
+    raw_branch = getattr(repository, "default_branch", None)
+    current_branch = raw_branch.strip() if isinstance(raw_branch, str) and raw_branch.strip() else None
+    current_etag = _extract_repo_etag(repository)
+
+    metadata_changed = False
+    if cached_entry is not None:
+        if cached_entry.pushed_at != current_pushed_at:
+            metadata_changed = True
+        elif cached_entry.updated_at != current_updated_at:
+            metadata_changed = True
+        elif cached_entry.default_branch != current_branch:
+            metadata_changed = True
+        elif (current_etag is not None or cached_entry.etag is not None) and current_etag != cached_entry.etag:
+            metadata_changed = True
+
+    prefetched_contents: Optional[list[object]] = None
+    prefetched_contents_available = False
+    prefetched_commits: Optional[list[object]] = None
+    prefetched_commits_available = False
+    observed_head_sha: str | None = None
+    observed_commits_etag: str | None = None
+    observed_contents_digest: str | None = None
+
+    needs_inspect = cached_entry is None or metadata_changed
+
+    # 1. Try conditional GitHub REST ETag check when running against a real PyGithub requester.
+    if_none_match = cached_entry.commits_etag if (cached_entry is not None and not metadata_changed) else None
+    remote_status, remote_sha, remote_etag, remote_commits = _fetch_remote_commits_conditional(
+        repository,
+        current_branch,
+        if_none_match,
+    )
+    if remote_status == "not_modified" and cached_entry is not None and not metadata_changed:
+        if remote_etag:
+            with _CACHE_LOCK:
+                cached_entry.commits_etag = remote_etag
+        return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, False
+    if remote_status == "rate_limited":
+        if cached_entry is not None:
+            return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, True
+        raise RateLimitExceededException(429, {"message": "GitHub API rate limit exceeded."}, {})
+    if remote_status == "ok":
+        observed_head_sha = remote_sha
+        observed_commits_etag = remote_etag
+        prefetched_commits = remote_commits
+        prefetched_commits_available = True
+        if (
+            not needs_inspect
+            and cached_entry is not None
+            and cached_entry.head_sha is not None
+            and remote_sha is not None
+            and cached_entry.head_sha == remote_sha
+        ):
+            if remote_etag:
+                with _CACHE_LOCK:
+                    cached_entry.commits_etag = remote_etag
+            return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, False
+        needs_inspect = True
+    elif remote_status == "empty":
+        observed_commits_etag = remote_etag
+        prefetched_commits = []
+        prefetched_commits_available = True
+        if not needs_inspect and cached_entry is not None and cached_entry.head_sha is None:
+            return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, False
+        needs_inspect = True
+
+    # 2. Fallback validator for repositories without PyGithub requester (e.g. fakes/tests).
+    if remote_status == "unavailable" and not needs_inspect and cached_entry is not None:
+        if hasattr(repository, "get_commits") and callable(getattr(repository, "get_commits", None)):
+            try:
+                commits = repository.get_commits()
+                commit_list: list[object] = []
+                for idx, commit in enumerate(commits):
+                    if idx >= 10:
+                        break
+                    commit_list.append(commit)
+                prefetched_commits = commit_list
+                prefetched_commits_available = True
+                if commit_list:
+                    _, first_sha, _ = _commit_fields(commit_list[0])
+                    if first_sha and first_sha != "commit":
+                        observed_head_sha = first_sha
+            except (RateLimitExceededException, GithubException) as exc:
+                if getattr(exc, "status", None) in (403, 429) or "rate limit" in str(exc).lower():
+                    return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, True
+            except Exception:
+                pass
+
+            if observed_head_sha is not None:
+                if cached_entry.head_sha == observed_head_sha:
+                    return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, False
+                needs_inspect = True
+            elif cached_entry.head_sha is not None or (force_refresh and cached_entry.etag is None):
+                needs_inspect = True
+
+        if not needs_inspect:
+            try:
+                contents = repository.get_contents("")
+                content_items = list(contents) if isinstance(contents, list) else [contents]
+                prefetched_contents = content_items
+                prefetched_contents_available = True
+                observed_contents_digest = _compute_contents_digest(content_items)
+            except (RateLimitExceededException, GithubException) as exc:
+                if getattr(exc, "status", None) in (403, 429) or "rate limit" in str(exc).lower():
+                    return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, True
+            except Exception:
+                pass
+
+            if (
+                observed_contents_digest is not None
+                and cached_entry.contents_digest is not None
+                and observed_contents_digest == cached_entry.contents_digest
+            ):
+                return _clone_repo_result(cached_entry, repository, pinned_names, now_utc, cache_hit=True), True, False
+            needs_inspect = True
+
+    # 3. Miss or invalidated: inspect only this repository and update the bounded LRU cache.
+    repo_data, meta = _inspect_repository_with_meta(
+        repository,
+        pinned_names=pinned_names,
+        prefetched_contents=prefetched_contents,
+        prefetched_contents_available=prefetched_contents_available,
+        prefetched_commits=prefetched_commits,
+        prefetched_commits_available=prefetched_commits_available,
+    )
+    meta_head_sha = meta.get("head_sha")
+    final_head_sha = (
+        observed_head_sha
+        if observed_head_sha is not None
+        else (meta_head_sha if isinstance(meta_head_sha, str) else None)
+    )
+    meta_digest = meta.get("contents_digest")
+    final_digest = (
+        observed_contents_digest
+        if observed_contents_digest is not None
+        else (meta_digest if isinstance(meta_digest, str) else None)
+    )
+    had_fetch_error = bool(meta.get("had_fetch_error", False))
+    has_pinned_topic = bool(meta.get("has_pinned_topic", False))
+
+    repo_data["fetched_at"] = now_iso
+    repo_data["cache_hit"] = False
+
+    if not had_fetch_error:
+        entry = _RepoCacheEntry(
+            data=copy.deepcopy(repo_data),
+            fetched_at=now_iso,
+            cached_at=now_ts,
+            pushed_at=current_pushed_at,
+            updated_at=current_updated_at,
+            default_branch=current_branch,
+            etag=current_etag,
+            commits_etag=observed_commits_etag,
+            head_sha=final_head_sha,
+            contents_digest=final_digest,
+            has_pinned_topic=has_pinned_topic,
+        )
+        _lru_set(_REPO_CACHE, repo_key, entry, _REPO_CACHE_MAX_SIZE)
+
+    return repo_data, False, False
+
+
+def _copy_profile_response(profile: dict[str, object], *, cache_hit: bool, rate_limited: bool | None = None) -> dict[str, object]:
+    copied = copy.deepcopy(profile)
+    copied["cache_hit"] = cache_hit
+    if rate_limited is not None:
+        copied["rate_limited"] = rate_limited
+    return copied
+
+
 def fetch_github_data(username: str, force_refresh: bool = False) -> dict[str, object]:
     clean_username = extract_github_username(username)
     normalized_username = clean_username.strip().lower()
+    now_utc = datetime.now(timezone.utc)
+    now_ts = time.time()
+    now_iso = now_utc.isoformat()
     if not normalized_username:
-        return _base_github_error_profile(username or "unknown", "GitHub profile not found or invalid username.")
+        return _base_github_error_profile(username or "unknown", "GitHub profile not found or invalid username.", fetched_at=now_iso)
 
-    now = time.time()
-    cached = _PROFILE_CACHE.get(normalized_username)
-    if not force_refresh and cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
-        return cached[1]
+    cached_profile = _lru_get(_PROFILE_CACHE, normalized_username)
 
     token = os.getenv("GITHUB_TOKEN", "").strip()
     github = Github(auth=Auth.Token(token)) if token else Github()
@@ -485,30 +1007,32 @@ def fetch_github_data(username: str, force_refresh: bool = False) -> dict[str, o
         try:
             user = _get_user_with_retry(github, normalized_username)
         except UnknownObjectException:
-            return _base_github_error_profile(normalized_username, "GitHub profile not found or invalid username.")
+            return _base_github_error_profile(normalized_username, "GitHub profile not found or invalid username.", fetched_at=now_iso)
         except (RateLimitExceededException, GithubException) as exc:
             status_code = getattr(exc, "status", None)
             if status_code == 404 or "not found" in str(exc).lower():
-                return _base_github_error_profile(normalized_username, "GitHub profile not found or invalid username.")
-            if cached:
-                return cached[1]
-            if status_code in (403, 429) or "rate limit" in str(exc).lower():
-                return _base_github_error_profile(normalized_username, "GitHub API rate limit exceeded.")
-            return _base_github_error_profile(normalized_username, f"Link invalid or service unreachable: {str(exc)}")
+                return _base_github_error_profile(normalized_username, "GitHub profile not found or invalid username.", fetched_at=now_iso)
+            is_rate_limit = status_code in (403, 429) or "rate limit" in str(exc).lower()
+            if cached_profile is not None:
+                return _copy_profile_response(cached_profile, cache_hit=True, rate_limited=is_rate_limit)
+            if is_rate_limit:
+                return _base_github_error_profile(normalized_username, "GitHub API rate limit exceeded.", fetched_at=now_iso)
+            return _base_github_error_profile(normalized_username, f"Link invalid or service unreachable: {str(exc)}", fetched_at=now_iso)
         except Exception as exc:
-            if cached:
-                return cached[1]
-            return _base_github_error_profile(normalized_username, f"Link invalid or service unreachable: GitHub connection error: {str(exc)}")
+            if cached_profile is not None:
+                return _copy_profile_response(cached_profile, cache_hit=True)
+            return _base_github_error_profile(normalized_username, f"Link invalid or service unreachable: GitHub connection error: {str(exc)}", fetched_at=now_iso)
 
         repositories: list[dict[str, object]] = []
         rate_limited = False
         repo_limit = _repository_limit()
+        repos_cache_hits = 0
+        repos_refreshed = 0
 
         # Check GraphQL for pinned items if token is available
         pinned_names: set[str] = set()
         if token:
             try:
-                import json
                 import urllib.request
                 gql_query = {
                     "query": """
@@ -547,7 +1071,22 @@ def fetch_github_data(username: str, force_refresh: bool = False) -> dict[str, o
                 if index >= repo_limit:
                     break
                 try:
-                    repositories.append(_inspect_repository(repository, pinned_names=pinned_names))
+                    repo_result, repo_hit, repo_rate_limited = _resolve_repository_with_cache(
+                        normalized_username,
+                        repository,
+                        pinned_names,
+                        now_utc,
+                        now_ts,
+                        now_iso,
+                        force_refresh=force_refresh,
+                    )
+                    repositories.append(repo_result)
+                    if repo_hit:
+                        repos_cache_hits += 1
+                    else:
+                        repos_refreshed += 1
+                    if repo_rate_limited:
+                        rate_limited = True
                 except (RateLimitExceededException, GithubException) as exc:
                     if getattr(exc, "status", None) in (403, 429) or "rate limit" in str(exc).lower():
                         rate_limited = True
@@ -559,9 +1098,12 @@ def fetch_github_data(username: str, force_refresh: bool = False) -> dict[str, o
             if getattr(exc, "status", None) in (403, 429) or "rate limit" in str(exc).lower():
                 rate_limited = True
             elif getattr(exc, "status", None) == 404:
-                return _base_github_error_profile(normalized_username, "GitHub profile not found or invalid username.")
+                return _base_github_error_profile(normalized_username, "GitHub profile not found or invalid username.", fetched_at=now_iso)
         except Exception:
             pass
+
+        if rate_limited and not repositories and cached_profile is not None:
+            return _copy_profile_response(cached_profile, cache_hit=True, rate_limited=True)
 
         has_pinned = any(bool(r.get("is_pinned")) for r in repositories)
         has_recent = any(bool(r.get("has_recent_activity")) for r in repositories)
@@ -570,10 +1112,32 @@ def fetch_github_data(username: str, force_refresh: bool = False) -> dict[str, o
         has_ci_cd = any(bool(r.get("has_ci_cd")) for r in repositories)
         has_architecture = any(bool(r.get("has_architecture_diagram")) for r in repositories)
         avg_code_quality = (
-            round(sum(int(r.get("code_quality_score", 0)) for r in repositories) / len(repositories))
+            round(sum(_safe_int(r.get("code_quality_score", 0)) for r in repositories) / len(repositories))
             if repositories
             else 0
         )
+
+        if repositories:
+            overall_cache_hit = repos_refreshed == 0 and repos_cache_hits == len(repositories)
+            if overall_cache_hit:
+                repo_timestamps = [
+                    ts for ts in (r.get("fetched_at") for r in repositories) if isinstance(ts, str) and ts
+                ]
+                overall_fetched_at = min(repo_timestamps) if repo_timestamps else now_iso
+            else:
+                overall_fetched_at = now_iso
+        elif (
+            not rate_limited
+            and cached_profile is not None
+            and cached_profile.get("repositories") == []
+            and cached_profile.get("public_repos") == user.public_repos
+        ):
+            overall_cache_hit = True
+            cached_ts = cached_profile.get("fetched_at")
+            overall_fetched_at = cached_ts if isinstance(cached_ts, str) and cached_ts else now_iso
+        else:
+            overall_cache_hit = False
+            overall_fetched_at = now_iso
 
         result: dict[str, object] = {
             "username": user.login,
@@ -592,9 +1156,14 @@ def fetch_github_data(username: str, force_refresh: bool = False) -> dict[str, o
             "has_ci_cd": has_ci_cd,
             "has_architecture_diagrams": has_architecture,
             "average_code_quality_score": avg_code_quality,
+            "fetched_at": overall_fetched_at,
+            "cache_hit": overall_cache_hit,
+            "repos_cache_hits": repos_cache_hits,
+            "repos_refreshed": repos_refreshed,
         }
 
-        _PROFILE_CACHE[normalized_username] = (now, result)
+        if not rate_limited:
+            _lru_set(_PROFILE_CACHE, normalized_username, copy.deepcopy(result), _PROFILE_CACHE_MAX_SIZE)
         return result
     finally:
         github.close()

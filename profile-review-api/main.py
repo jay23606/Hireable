@@ -1,10 +1,15 @@
 import asyncio
+import copy
+import hashlib
 import hmac
 import json
 import logging
 import os
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Annotated
 
 import pymupdf
@@ -33,6 +38,67 @@ logging.basicConfig(level=logging.INFO)
 
 MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024
 
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return min(maximum, max(minimum, int(raw)))
+    except ValueError:
+        return default
+
+
+_PDF_CACHE_LOCK = threading.RLock()
+_PDF_CACHE_MAX_SIZE = _env_int("PDF_EXTRACT_CACHE_MAX_SIZE", 128, minimum=1, maximum=10000)
+_PDF_EXTRACT_CACHE: OrderedDict[str, tuple[str, int, bool, dict[str, object], str]] = OrderedDict()
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def clear_pdf_extract_cache() -> None:
+    with _PDF_CACHE_LOCK:
+        _PDF_EXTRACT_CACHE.clear()
+
+
+def _is_docx_payload(pdf_bytes: bytes, filename: str = "", filetype: str | None = None) -> bool:
+    return (
+        filetype == "docx"
+        or filename.lower().endswith(".docx")
+        or (pdf_bytes.startswith(b"PK\x03\x04") and not pdf_bytes.startswith(b"%PDF"))
+    )
+
+
+def _extract_document_cached(
+    pdf_bytes: bytes, filename: str = "", filetype: str | None = None
+) -> tuple[str, int, bool, dict[str, object], str, bool]:
+    kind = "docx" if _is_docx_payload(pdf_bytes, filename, filetype) else "pdf"
+    cache_key = f"{kind}:{hashlib.sha256(pdf_bytes).hexdigest()}"
+    with _PDF_CACHE_LOCK:
+        cached = _PDF_EXTRACT_CACHE.get(cache_key)
+        if cached is not None:
+            _PDF_EXTRACT_CACHE.move_to_end(cache_key)
+            text, page_count, is_truncated, layout_geometry, fetched_at = cached
+            return text, page_count, is_truncated, copy.deepcopy(layout_geometry), fetched_at, True
+
+    text, page_count, is_truncated, layout_geometry = _parse_pdf_bytes_sync(pdf_bytes, filename, filetype)
+    fetched_at = _utc_now_iso()
+    limit = max(1, _PDF_CACHE_MAX_SIZE)
+    with _PDF_CACHE_LOCK:
+        _PDF_EXTRACT_CACHE[cache_key] = (
+            text,
+            page_count,
+            is_truncated,
+            copy.deepcopy(layout_geometry),
+            fetched_at,
+        )
+        _PDF_EXTRACT_CACHE.move_to_end(cache_key)
+        while len(_PDF_EXTRACT_CACHE) > limit:
+            _PDF_EXTRACT_CACHE.popitem(last=False)
+    return text, page_count, is_truncated, layout_geometry, fetched_at, False
+
 app = FastAPI(
     title="MSOT Profile Review Engine",
     version="1.0.0",
@@ -44,6 +110,8 @@ class ExtractedPdf(BaseModel):
     page_count: int = Field(ge=1)
     is_truncated: bool = False
     layout_geometry: dict[str, object] = Field(default_factory=dict)
+    fetched_at: str | None = None
+    cache_hit: bool = False
 
 
 class LeetCodeReview(BaseModel):
@@ -71,6 +139,8 @@ class AnalyzeProfileResponse(BaseModel):
     github_error: str | None = None
     linkedin_error: str | None = None
     leetcode_error: str | None = None
+    fetched_at: str | None = None
+    cache_hit: bool = False
 
 
 @app.get("/health")
@@ -153,11 +223,7 @@ def _parse_pdf_bytes_sync(
     pdf_bytes: bytes, filename: str = "", filetype: str | None = None
 ) -> tuple[str, int, bool, dict[str, object]]:
     """CPU-bound PDF or DOCX text extraction run inside a thread pool with layout inspection."""
-    is_docx = (
-        filetype == "docx"
-        or filename.lower().endswith(".docx")
-        or (pdf_bytes.startswith(b"PK\x03\x04") and not pdf_bytes.startswith(b"%PDF"))
-    )
+    is_docx = _is_docx_payload(pdf_bytes, filename, filetype)
 
     if is_docx:
         try:
@@ -287,8 +353,8 @@ async def extract_pdf_text(file: UploadFile) -> ExtractedPdf:
     file_bytes, filename = await _read_upload_bytes(file)
     filetype = "docx" if filename.endswith(".docx") else "pdf"
 
-    extracted_text, page_count, is_truncated, layout_geometry = await asyncio.to_thread(
-        _parse_pdf_bytes_sync, file_bytes, filename, filetype
+    extracted_text, page_count, is_truncated, layout_geometry, fetched_at, cache_hit = await asyncio.to_thread(
+        _extract_document_cached, file_bytes, filename, filetype
     )
 
     return ExtractedPdf(
@@ -296,6 +362,8 @@ async def extract_pdf_text(file: UploadFile) -> ExtractedPdf:
         page_count=page_count,
         is_truncated=is_truncated,
         layout_geometry=layout_geometry,
+        fetched_at=fetched_at,
+        cache_hit=cache_hit,
     )
 
 
@@ -314,7 +382,10 @@ async def review_resume(
     _auth: Annotated[str, Depends(verify_service_token)] = "authorized",
 ) -> ReviewResult:
     extracted = await extract_pdf_text(file)
-    return evaluate_text(extracted.text, extracted.page_count, layout_geometry=extracted.layout_geometry)
+    review = evaluate_text(extracted.text, extracted.page_count, layout_geometry=extracted.layout_geometry)
+    review.fetched_at = extracted.fetched_at
+    review.cache_hit = extracted.cache_hit
+    return review
 
 
 @app.post("/review/linkedin", response_model=LinkedInReviewResult)
@@ -323,7 +394,10 @@ async def review_linkedin(
     _auth: Annotated[str, Depends(verify_service_token)] = "authorized",
 ) -> LinkedInReviewResult:
     extracted = await extract_pdf_text(file)
-    return evaluate_linkedin_text(extracted.text)
+    review = evaluate_linkedin_text(extracted.text)
+    review.fetched_at = extracted.fetched_at
+    review.cache_hit = extracted.cache_hit
+    return review
 
 
 @app.post("/review/github", response_model=GithubReview)
@@ -336,6 +410,7 @@ def review_github(
         data = fetch_github_data(username)
         if "reason" in data and data.get("score") == 0 and not data.get("repositories"):
             reason_str = str(data.get("reason", "Link invalid or service unreachable"))
+            raw_fetched_at = data.get("fetched_at")
             return GithubReview(
                 score=0,
                 has_pinned_repos=False,
@@ -346,6 +421,8 @@ def review_github(
                 has_architecture_diagrams=False,
                 code_quality_score=0,
                 specific_fixes=[reason_str],
+                fetched_at=raw_fetched_at if isinstance(raw_fetched_at, str) and raw_fetched_at else None,
+                cache_hit=bool(data.get("cache_hit", False)),
             )
         return evaluate_github(data)
     except ValueError as exc:
@@ -417,6 +494,8 @@ async def _evaluate_resume_pillar(
                     has_spelling_or_grammar_issues=False,
                     has_clean_visual_layout=False,
                     specific_fixes=["Resume document is empty or unreadable. Please upload a valid text-based PDF or DOCX."],
+                    fetched_at=extracted.fetched_at,
+                    cache_hit=extracted.cache_hit,
                 ),
                 "Resume document is empty or unreadable.",
                 "",
@@ -428,6 +507,8 @@ async def _evaluate_resume_pillar(
             extracted.page_count,
             layout_geometry=extracted.layout_geometry,
         )
+        review.fetched_at = extracted.fetched_at
+        review.cache_hit = extracted.cache_hit
         return review, None, extracted.text
 
     except HTTPException as exc:
@@ -479,6 +560,7 @@ async def _evaluate_github_pillar(
         github_data = await asyncio.to_thread(fetch_github_data, clean_username, force_refresh=force_refresh)
         if "reason" in github_data and github_data.get("score") == 0 and not github_data.get("repositories"):
             reason_msg = str(github_data.get("reason", "Link invalid or service unreachable"))
+            raw_fetched_at = github_data.get("fetched_at")
             return (
                 GithubReview(
                     score=0,
@@ -490,6 +572,8 @@ async def _evaluate_github_pillar(
                     has_architecture_diagrams=False,
                     code_quality_score=0,
                     specific_fixes=[reason_msg],
+                    fetched_at=raw_fetched_at if isinstance(raw_fetched_at, str) and raw_fetched_at else None,
+                    cache_hit=bool(github_data.get("cache_hit", False)),
                 ),
                 reason_msg,
             )
@@ -568,6 +652,8 @@ async def _evaluate_linkedin_pillar(
             extracted.text,
             resume_context=resume_context,
         )
+        review.fetched_at = extracted.fetched_at
+        review.cache_hit = extracted.cache_hit
         return review, None
     except HTTPException as exc:
         err = str(exc.detail)
@@ -593,14 +679,16 @@ async def _evaluate_linkedin_bytes_pillar(
 
     try:
         filetype = "docx" if linkedin_filename.endswith(".docx") else "pdf"
-        extracted_text, _, _, _ = await asyncio.to_thread(
-            _parse_pdf_bytes_sync, linkedin_bytes, linkedin_filename, filetype
+        extracted_text, _, _, _, fetched_at, cache_hit = await asyncio.to_thread(
+            _extract_document_cached, linkedin_bytes, linkedin_filename, filetype
         )
         review = await asyncio.to_thread(
             evaluate_linkedin_text,
             extracted_text,
             resume_context=resume_context,
         )
+        review.fetched_at = fetched_at
+        review.cache_hit = cache_hit
         return review, None
     except HTTPException as exc:
         err = str(exc.detail)
@@ -677,6 +765,8 @@ async def _run_resume_evaluation(
                     specific_fixes=[
                         "Resume document is empty or unreadable. Please upload a valid text-based PDF or DOCX."
                     ],
+                    fetched_at=pre_extracted_resume.fetched_at,
+                    cache_hit=pre_extracted_resume.cache_hit,
                 ),
                 "Resume document is empty or unreadable.",
                 "",
@@ -688,6 +778,8 @@ async def _run_resume_evaluation(
                 pre_extracted_resume.page_count,
                 layout_geometry=pre_extracted_resume.layout_geometry,
             )
+            review.fetched_at = pre_extracted_resume.fetched_at
+            review.cache_hit = pre_extracted_resume.cache_hit
             return review, None, pre_extracted_resume.text
         except Exception as exc:
             logger.warning("Resume evaluation encountered an issue: %s", exc)
@@ -701,6 +793,8 @@ async def _run_resume_evaluation(
                     has_spelling_or_grammar_issues=False,
                     has_clean_visual_layout=False,
                     specific_fixes=[f"Resume evaluation encountered an issue: {exc}"],
+                    fetched_at=pre_extracted_resume.fetched_at,
+                    cache_hit=pre_extracted_resume.cache_hit,
                 ),
                 str(exc),
                 pre_extracted_resume.text,
@@ -773,6 +867,21 @@ def _build_analyze_response(
     subtotal_score = round(sum(scores) / len(scores), 2) if scores else 0.0
     extracted_projects = extract_projects_from_resume_text(resume_context)
 
+    pillar_freshness: list[tuple[str, bool]] = []
+    if resume_review.fetched_at is not None:
+        pillar_freshness.append((resume_review.fetched_at, resume_review.cache_hit))
+    if github_review is not None and github_review.fetched_at is not None:
+        pillar_freshness.append((github_review.fetched_at, github_review.cache_hit))
+    if linkedin_review is not None and linkedin_review.fetched_at is not None:
+        pillar_freshness.append((linkedin_review.fetched_at, linkedin_review.cache_hit))
+
+    if pillar_freshness:
+        overall_cache_hit = all(hit for _, hit in pillar_freshness)
+        overall_fetched_at = min(ts for ts, _ in pillar_freshness) if overall_cache_hit else _utc_now_iso()
+    else:
+        overall_cache_hit = False
+        overall_fetched_at = _utc_now_iso()
+
     return AnalyzeProfileResponse(
         resume_review=resume_review,
         github_review=github_review,
@@ -785,6 +894,8 @@ def _build_analyze_response(
         github_error=github_error,
         linkedin_error=linkedin_error,
         leetcode_error=leetcode_error,
+        fetched_at=overall_fetched_at,
+        cache_hit=overall_cache_hit,
     )
 
 
