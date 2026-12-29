@@ -1,23 +1,36 @@
 import { redirect } from 'next/navigation';
-import { createClient } from '@supabase/supabase-js';
 import { AdminInterviewsWorkspace } from '@/components/admin/AdminInterviewsWorkspace';
 import { hasAdminRole } from '@/lib/admin-dashboard';
 import {
+  ADMIN_INTERVIEW_COLUMNS,
+  ADMIN_INTERVIEW_PAGE_SIZE,
   normalizeFacultyVivas,
+  parseAdminInterviewPage,
+  resolveInterviewAudioUrls,
   type FacultyVivaRecord,
 } from '@/lib/admin-interviews';
+import { INTERVIEW_RECORDING_BUCKET } from '@/lib/interview-recording';
+import { createSupabaseServiceClient } from '@/lib/supabase-service-server';
 import { createServerSessionClient } from '@/lib/supabase-session-server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
+interface AdminInterviewsPageProps {
+  searchParams?: { page?: string | string[] };
+}
+
 interface FacultyVivaData {
   interviews: FacultyVivaRecord[];
   error: string | null;
+  profilesError: string | null;
   overrideHistoryError: string | null;
+  page: number;
+  pageSize: number;
+  totalCount: number | null;
 }
 
-async function loadFacultyVivas(): Promise<FacultyVivaData> {
+async function loadFacultyVivas(requestedPage: number): Promise<FacultyVivaData> {
   const supabase = createServerSessionClient();
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) redirect('/auth?redirectTo=/admin-interviews');
@@ -30,58 +43,66 @@ async function loadFacultyVivas(): Promise<FacultyVivaData> {
   const adminProfileValue: unknown = adminProfile;
   if (profileError || !hasAdminRole(adminProfileValue)) redirect('/dashboard');
 
-  try {
-    // This completely bypasses RLS. ONLY use in protected admin server routes.
-    const supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false,
-        },
-      }
-    );
+  const from = (requestedPage - 1) * ADMIN_INTERVIEW_PAGE_SIZE;
+  const to = from + ADMIN_INTERVIEW_PAGE_SIZE - 1;
 
-    const { data: completedVivas, error: sessionError } = await supabaseAdmin
+  try {
+    const supabaseAdmin = createSupabaseServiceClient();
+
+    const { data: completedVivas, error: sessionError, count } = await supabaseAdmin
       .from('interview_sessions')
-      .select('*')
-      .or('status.eq.completed,status.eq.complete,status.eq.finished,completed_at.not.is.null,result.not.is.null')
-      .order('created_at', { ascending: false });
+      .select(ADMIN_INTERVIEW_COLUMNS, { count: 'exact' })
+      .eq('status', 'completed')
+      .order('completed_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .range(from, to);
 
     if (sessionError) {
       console.error('Admin Viva Fetch Error:', sessionError);
       return {
         interviews: [],
         error: 'Completed viva sessions could not be loaded.',
+        profilesError: null,
         overrideHistoryError: null,
+        page: requestedPage,
+        pageSize: ADMIN_INTERVIEW_PAGE_SIZE,
+        totalCount: null,
       };
     }
 
-    const sessionRows = Array.isArray(completedVivas) ? completedVivas : [];
+    const sessionRows = Array.isArray(completedVivas)
+      ? (completedVivas as unknown as Array<Record<string, unknown>>)
+      : [];
+    const totalCount = typeof count === 'number' && Number.isFinite(count) ? count : sessionRows.length;
     const studentIds = Array.from(
       new Set(
-        sessionRows.flatMap((item: Record<string, unknown>) => {
+        sessionRows.flatMap((item) => {
           const id = typeof item.student_id === 'string'
             ? item.student_id
             : typeof item.user_id === 'string'
-            ? item.user_id
-            : null;
+              ? item.user_id
+              : null;
           return id ? [id] : [];
         }),
       ),
     );
-    const interviewIds = sessionRows.flatMap((item: Record<string, unknown>) => (
+    const interviewIds = sessionRows.flatMap((item) => (
       typeof item.id === 'string' && item.id.trim() ? [item.id.trim()] : []
     ));
 
     let candidateProfiles: unknown[] = [];
+    let profilesError: string | null = null;
     if (studentIds.length > 0) {
-      const { data: profilesData } = await supabaseAdmin
+      const { data: profilesData, error: candidateProfilesError } = await supabaseAdmin
         .from('profiles')
         .select('id, display_name, email, github_username, role')
         .in('id', studentIds);
-      if (profilesData) candidateProfiles = profilesData;
+      if (candidateProfilesError) {
+        console.error('Admin Viva Candidate Profiles Error:', candidateProfilesError);
+        profilesError = 'Candidate profile details could not be loaded.';
+      } else if (profilesData) {
+        candidateProfiles = profilesData;
+      }
     }
 
     let overrideRows: unknown[] = [];
@@ -101,28 +122,47 @@ async function loadFacultyVivas(): Promise<FacultyVivaData> {
       }
     }
 
+    const normalized = normalizeFacultyVivas(completedVivas, candidateProfiles, overrideRows);
+    const withFreshAudio = await resolveInterviewAudioUrls(
+      normalized,
+      supabaseAdmin.storage.from(INTERVIEW_RECORDING_BUCKET),
+    );
+
     return {
-      interviews: normalizeFacultyVivas(completedVivas, candidateProfiles, overrideRows),
+      interviews: withFreshAudio,
       error: null,
+      profilesError,
       overrideHistoryError,
+      page: requestedPage,
+      pageSize: ADMIN_INTERVIEW_PAGE_SIZE,
+      totalCount,
     };
   } catch (err) {
     console.error('Admin Viva Fetch Error:', err);
     return {
       interviews: [],
       error: 'Completed viva sessions could not be loaded.',
+      profilesError: null,
       overrideHistoryError: null,
+      page: requestedPage,
+      pageSize: ADMIN_INTERVIEW_PAGE_SIZE,
+      totalCount: null,
     };
   }
 }
 
-export default async function AdminInterviewsPage() {
-  const { interviews, error, overrideHistoryError } = await loadFacultyVivas();
+export default async function AdminInterviewsPage({ searchParams }: AdminInterviewsPageProps) {
+  const page = parseAdminInterviewPage(searchParams?.page);
+  const data = await loadFacultyVivas(page);
   return (
     <AdminInterviewsWorkspace
-      interviews={interviews}
-      loadError={error}
-      overrideHistoryError={overrideHistoryError}
+      interviews={data.interviews}
+      loadError={data.error}
+      profilesError={data.profilesError}
+      overrideHistoryError={data.overrideHistoryError}
+      page={data.page}
+      pageSize={data.pageSize}
+      totalCount={data.totalCount}
     />
   );
 }

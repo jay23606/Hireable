@@ -27,7 +27,11 @@ import type { FacultyVivaRecord, VivaTranscriptTurn } from '@/lib/admin-intervie
 interface AdminInterviewsWorkspaceProps {
   interviews: FacultyVivaRecord[];
   loadError: string | null;
+  profilesError?: string | null;
   overrideHistoryError?: string | null;
+  page?: number;
+  pageSize?: number;
+  totalCount?: number | null;
 }
 
 function formatDate(value: string): string {
@@ -74,20 +78,29 @@ function activeTranscriptIndex(transcript: VivaTranscriptTurn[], currentTime: nu
 export function AdminInterviewsWorkspace({
   interviews,
   loadError,
+  profilesError = null,
   overrideHistoryError = null,
+  page = 1,
+  pageSize = 25,
+  totalCount = null,
 }: AdminInterviewsWorkspaceProps) {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
   const audioRef = useRef<HTMLAudioElement>(null);
   const [selected, setSelected] = useState<FacultyVivaRecord | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const [audioPlaybackFailed, setAudioPlaybackFailed] = useState(false);
   const [overrideScore, setOverrideScore] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const effectiveTotal = loadError ? null : (totalCount ?? interviews.length);
+  const totalPages = effectiveTotal === null ? 1 : Math.max(1, Math.ceil(effectiveTotal / Math.max(1, pageSize)));
+
   const openAudit = (interview: FacultyVivaRecord): void => {
     setSelected(interview);
     setCurrentTime(0);
+    setAudioPlaybackFailed(false);
     setOverrideScore(interview.hasAiScore ? String(interview.effectiveScore) : '');
     setOverrideReason('');
   };
@@ -192,11 +205,13 @@ export function AdminInterviewsWorkspace({
           <div className="flex gap-3">
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
               <p className="font-mono text-xs uppercase tracking-wider text-orange-400">Completed</p>
-              <p className="mt-1 text-2xl font-bold text-stone-100">{interviews.length}</p>
+              <p className="mt-1 text-2xl font-bold text-stone-100">{effectiveTotal === null ? '—' : effectiveTotal}</p>
             </div>
             <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-4 py-3">
               <p className="font-mono text-xs uppercase tracking-wider text-rose-400">Needs review</p>
-              <p className="mt-1 text-2xl font-bold text-rose-400">{interviews.filter((interview) => interview.needsReview).length}</p>
+              <p className="mt-1 text-2xl font-bold text-rose-400">
+                {loadError ? '—' : interviews.filter((interview) => interview.needsReview).length}
+              </p>
             </div>
           </div>
         </div>
@@ -215,7 +230,17 @@ export function AdminInterviewsWorkspace({
           <div className="mt-5 rounded-xl border border-red-900/50 bg-red-950/40 p-4 text-sm text-red-300" role="alert">{loadError}</div>
         )}
 
-        {interviews.length === 0 ? (
+        {!loadError && profilesError && (
+          <div className="mt-5 rounded-xl border border-amber-900/50 bg-amber-950/40 p-4 text-xs text-amber-300" role="alert">{profilesError}</div>
+        )}
+
+        {loadError ? (
+          <div className="mt-6 rounded-xl border border-dashed border-stone-800 px-5 py-12 text-center">
+            <MessageSquareText className="mx-auto h-8 w-8 text-stone-400" aria-hidden="true" />
+            <p className="mt-3 text-sm font-medium text-stone-200">Completed interviews are unavailable right now.</p>
+            <p className="mt-1 text-xs text-stone-400">Refresh after database connectivity is restored.</p>
+          </div>
+        ) : interviews.length === 0 ? (
           <div className="mt-6 rounded-xl border border-dashed border-stone-800 px-5 py-14 text-center">
             <MessageSquareText className="mx-auto h-8 w-8 text-stone-400" aria-hidden="true" />
             <p className="mt-3 text-sm font-medium text-stone-200">0 Completed Interviews</p>
@@ -293,6 +318,41 @@ export function AdminInterviewsWorkspace({
             </table>
           </div>
         )}
+
+        {!loadError && (totalPages > 1 || page > 1) && (
+          <nav aria-label="Interview queue pagination" className="mt-5 flex items-center justify-between border-t border-stone-800 pt-4 text-xs text-stone-400">
+            <span>
+              Page {page} of {totalPages}
+              {effectiveTotal !== null ? ` · ${effectiveTotal} total` : ''}
+            </span>
+            <div className="flex items-center gap-2">
+              {page > 1 ? (
+                <Link
+                  href={`/admin-interviews?page=${page - 1}`}
+                  className="rounded-lg border border-stone-700 px-3 py-1.5 font-medium text-stone-200 transition hover:border-orange-500/50 hover:text-orange-400"
+                >
+                  Previous
+                </Link>
+              ) : (
+                <span className="cursor-not-allowed rounded-lg border border-stone-800 px-3 py-1.5 text-stone-400 opacity-50">
+                  Previous
+                </span>
+              )}
+              {page < totalPages ? (
+                <Link
+                  href={`/admin-interviews?page=${page + 1}`}
+                  className="rounded-lg border border-stone-700 px-3 py-1.5 font-medium text-stone-200 transition hover:border-orange-500/50 hover:text-orange-400"
+                >
+                  Next
+                </Link>
+              ) : (
+                <span className="cursor-not-allowed rounded-lg border border-stone-800 px-3 py-1.5 text-stone-400 opacity-50">
+                  Next
+                </span>
+              )}
+            </div>
+          </nav>
+        )}
       </section>
 
       <AnimatePresence>
@@ -350,20 +410,27 @@ export function AdminInterviewsWorkspace({
                     </div>
 
                     <div className="mt-4 rounded-lg border border-stone-800 bg-stone-950/60 p-3">
-                      <audio
-                        ref={audioRef}
-                        controls
-                        preload="metadata"
-                        src={selected.audioUrl ?? undefined}
-                        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-                        className="w-full"
-                        aria-label="Interview audio recording"
-                      >
-                        Your browser does not support audio playback.
-                      </audio>
-                      {!selected.audioUrl && (
-                        <p className="mt-2 flex items-center gap-2 px-1 text-xs text-stone-400">
-                          <AudioLines className="h-3.5 w-3.5" />
+                      {selected.audioUrl && !audioPlaybackFailed ? (
+                        <audio
+                          ref={audioRef}
+                          controls
+                          preload="metadata"
+                          src={selected.audioUrl}
+                          onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+                          onError={() => setAudioPlaybackFailed(true)}
+                          className="w-full"
+                          aria-label="Interview audio recording"
+                        >
+                          Your browser does not support audio playback.
+                        </audio>
+                      ) : selected.audioStatus === 'expired' || audioPlaybackFailed ? (
+                        <p role="alert" className="flex items-center gap-2 px-1 py-1 text-xs text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                          Audio recording expired or could not be loaded. Transcript evidence remains available below.
+                        </p>
+                      ) : (
+                        <p className="flex items-center gap-2 px-1 py-1 text-xs text-stone-400">
+                          <AudioLines className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           No recording attached. Timestamped transcript evidence remains available below.
                         </p>
                       )}

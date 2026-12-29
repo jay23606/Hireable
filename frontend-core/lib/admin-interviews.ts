@@ -1,6 +1,10 @@
+import { INTERVIEW_RECORDING_BUCKET } from '@/lib/interview-recording';
+
 type UnknownRecord = Record<string, unknown>;
 
 export const LOW_CONFIDENCE_THRESHOLD = 0.65;
+export const ADMIN_INTERVIEW_PAGE_SIZE = 25;
+export const ADMIN_AUDIO_SIGNED_URL_TTL_SECONDS = 60 * 60;
 
 export const ADMIN_INTERVIEW_COLUMNS = [
   'id',
@@ -78,6 +82,8 @@ export interface FacultyVivaRecord {
   transcript: VivaTranscriptTurn[];
   codeHistory: string | null;
   audioUrl: string | null;
+  audioPath?: string | null;
+  audioStatus?: 'available' | 'expired' | 'missing';
   rubric: VivaRubricScore[];
   override: VivaScoreOverride | null;
   overrideHistory: VivaScoreOverrideHistoryEntry[];
@@ -117,6 +123,162 @@ function readHttpUrl(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+export function parseAdminInterviewPage(rawPage: unknown): number {
+  const raw = Array.isArray(rawPage) ? rawPage[0] : rawPage;
+  const parsed = typeof raw === 'string' ? Number.parseInt(raw, 10) : typeof raw === 'number' ? raw : NaN;
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.floor(parsed);
+}
+
+const SIGNED_OR_PUBLIC_RECORDING_PATTERN = new RegExp(
+  `/storage/v1/object/(?:sign|public|authenticated)/${INTERVIEW_RECORDING_BUCKET}/([^?#]+)`,
+);
+
+function decodeSafePath(rawPath: string): string | null {
+  const normalized = rawPath.replace(/^\/+/, '');
+  if (!normalized || normalized.includes('\\')) return null;
+  const decodedSegments: string[] = [];
+  for (const segment of normalized.split('/')) {
+    if (!segment) continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) {
+      return null;
+    }
+    decodedSegments.push(decoded);
+  }
+  return decodedSegments.length > 0 ? decodedSegments.join('/') : null;
+}
+
+export function extractInterviewRecordingPath(value: unknown): string | null {
+  const candidate = readString(value);
+  if (!candidate) return null;
+
+  if (/^https?:\/\//i.test(candidate)) {
+    try {
+      const url = new URL(candidate);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+      const match = url.pathname.match(SIGNED_OR_PUBLIC_RECORDING_PATTERN);
+      return match && match[1] ? decodeSafePath(match[1]) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Reject URI schemes such as javascript:, data:, blob:, file:
+  if (candidate.includes(':')) return null;
+
+  const withoutLeadingSlash = candidate.replace(/^\/+/, '');
+  const withoutBucketPrefix = withoutLeadingSlash.startsWith(`${INTERVIEW_RECORDING_BUCKET}/`)
+    ? withoutLeadingSlash.slice(INTERVIEW_RECORDING_BUCKET.length + 1)
+    : withoutLeadingSlash;
+
+  if (!/^[a-zA-Z0-9._\-/]+$/.test(withoutBucketPrefix)) return null;
+  if (!withoutBucketPrefix.includes('/') && !/\.(?:webm|mp3|wav|m4a|ogg|opus|mp4)$/i.test(withoutBucketPrefix)) {
+    return null;
+  }
+
+  return decodeSafePath(withoutBucketPrefix);
+}
+
+function decodeBase64Url(segment: string): string | null {
+  const padded = segment.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(segment.length / 4) * 4, '=');
+  try {
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(padded, 'base64').toString('utf8');
+    }
+    if (typeof atob === 'function') {
+      return atob(padded);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isSignedUrlExpired(rawUrl: string, nowMs = Date.now()): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const token = parsed.searchParams.get('token');
+    if (!token) return false;
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const decoded = decodeBase64Url(parts[1]);
+    if (!decoded) return false;
+    const payload: unknown = JSON.parse(decoded);
+    if (!isRecord(payload)) return false;
+    const exp = readNumber(payload.exp);
+    if (exp === null) return false;
+    return exp * 1000 <= nowMs;
+  } catch {
+    return false;
+  }
+}
+
+function resolveInitialAudioState(
+  rawPrimary: unknown,
+  rawFallback: unknown,
+  nowMs: number,
+): { audioUrl: string | null; audioPath: string | null; audioStatus: 'available' | 'expired' | 'missing' } {
+  const primaryCandidate = readString(rawPrimary);
+  const rawCandidate = primaryCandidate || readString(rawFallback);
+  if (!rawCandidate) {
+    return { audioUrl: null, audioPath: null, audioStatus: 'missing' };
+  }
+
+  const audioPath = extractInterviewRecordingPath(rawPrimary) ?? extractInterviewRecordingPath(rawFallback);
+  const httpUrl = readHttpUrl(rawPrimary) ?? readHttpUrl(rawFallback);
+
+  if (httpUrl) {
+    if (isSignedUrlExpired(httpUrl, nowMs)) {
+      return { audioUrl: null, audioPath, audioStatus: 'expired' };
+    }
+    return { audioUrl: httpUrl, audioPath, audioStatus: 'available' };
+  }
+
+  if (audioPath) {
+    return { audioUrl: null, audioPath, audioStatus: 'expired' };
+  }
+
+  return { audioUrl: null, audioPath: null, audioStatus: 'missing' };
+}
+
+export interface SignedUrlStorageBucket {
+  createSignedUrl: (
+    path: string,
+    expiresIn: number,
+  ) => Promise<{ data: { signedUrl: string } | null; error: { message?: string } | null }>;
+}
+
+export async function resolveInterviewAudioUrls(
+  records: FacultyVivaRecord[],
+  bucket: SignedUrlStorageBucket,
+  ttlSeconds = ADMIN_AUDIO_SIGNED_URL_TTL_SECONDS,
+): Promise<FacultyVivaRecord[]> {
+  return Promise.all(
+    records.map(async (record): Promise<FacultyVivaRecord> => {
+      if (!record.audioPath || (record.audioUrl && record.audioStatus === 'available')) {
+        return record;
+      }
+
+      try {
+        const { data, error } = await bucket.createSignedUrl(record.audioPath, ttlSeconds);
+        const signedUrl = data?.signedUrl ? readHttpUrl(data.signedUrl) : null;
+        if (error || !signedUrl) {
+          return { ...record, audioUrl: null, audioStatus: 'expired' };
+        }
+        return { ...record, audioUrl: signedUrl, audioStatus: 'available' };
+      } catch {
+        return { ...record, audioUrl: null, audioStatus: 'expired' };
+      }
+    }),
+  );
 }
 
 function normalizeConfidence(value: unknown): number | null {
@@ -274,6 +436,7 @@ export function normalizeFacultyVivas(
   sessionsValue: unknown,
   profilesValue: unknown,
   overridesValue?: unknown,
+  nowMs = Date.now(),
 ): FacultyVivaRecord[] {
   if (!Array.isArray(sessionsValue)) return [];
   const candidates = normalizeCandidates(profilesValue);
@@ -338,6 +501,7 @@ export function normalizeFacultyVivas(
     const rubric = normalizeRubric(vivaScoresRecord);
     const sessionTranscript = normalizeTranscript(item.transcript);
     const resultTranscript = normalizeTranscript(resultRecord.transcript);
+    const audioState = resolveInitialAudioState(item.audio_url, resultRecord.audio_url, nowMs);
 
     return [{
       id,
@@ -357,7 +521,9 @@ export function normalizeFacultyVivas(
       summary: readString(vivaScoresRecord.summary) || readString(resultRecord.summary),
       transcript: sessionTranscript.length > 0 ? sessionTranscript : resultTranscript,
       codeHistory: readString(item.code_history) || readString(resultRecord.code_history) || null,
-      audioUrl: readHttpUrl(item.audio_url) ?? readHttpUrl(resultRecord.audio_url),
+      audioUrl: audioState.audioUrl,
+      audioPath: audioState.audioPath,
+      audioStatus: audioState.audioStatus,
       rubric: rubric.length > 0 ? rubric : normalizeRubric(resultRecord),
       override: overriddenAt ? {
         reason: adminFeedback,
