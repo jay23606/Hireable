@@ -20,6 +20,8 @@ export type InterviewRecorderStatus =
 interface UseInterviewRecorderOptions {
   interviewId: string;
   userId: string | null | undefined;
+  deviceId?: string;
+  getExternalStream?: () => MediaStream | null;
   onError?: (message: string) => void;
   onUploadComplete?: (audioUrl: string) => void;
 }
@@ -35,8 +37,18 @@ export interface UseInterviewRecorderReturn {
 }
 
 function getErrorMessage(error: unknown): string {
-  if (error instanceof DOMException && error.name === 'NotAllowedError') {
-    return 'Microphone permission is required to record this interview.';
+  const errName = error instanceof Error ? error.name : '';
+  if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+    return 'Microphone permission denied. Allow microphone access in your browser site settings and retry.';
+  }
+  if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+    return 'No microphone was found. Connect a microphone and select it in audio settings.';
+  }
+  if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+    return 'Microphone is busy or unavailable. Close other apps using your mic and retry.';
+  }
+  if (errName === 'OverconstrainedError') {
+    return 'The selected microphone is no longer available. Choose another input device and retry.';
   }
   if (error instanceof Error && error.message.trim()) return error.message;
   return 'The interview recording could not be saved.';
@@ -52,6 +64,8 @@ function createRecordingId(): string {
 export function useInterviewRecorder({
   interviewId,
   userId,
+  deviceId,
+  getExternalStream,
   onError,
   onUploadComplete,
 }: UseInterviewRecorderOptions): UseInterviewRecorderReturn {
@@ -62,6 +76,7 @@ export function useInterviewRecorder({
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const ownsStreamRef = useRef(false);
   const chunksRef = useRef<Blob[]>([]);
   const recordingBlobRef = useRef<Blob | null>(null);
   const startPromiseRef = useRef<Promise<void> | null>(null);
@@ -69,11 +84,20 @@ export function useInterviewRecorder({
   const uploadedUrlRef = useRef<string | null>(null);
   const captureEnabledRef = useRef(true);
   const mountedRef = useRef(true);
-  const callbacksRef = useRef({ onError, onUploadComplete });
+  const cancelTokenRef = useRef(0);
+  const callbacksRef = useRef({ onError, onUploadComplete, getExternalStream });
 
   useEffect(() => {
-    callbacksRef.current = { onError, onUploadComplete };
-  }, [onError, onUploadComplete]);
+    callbacksRef.current = { onError, onUploadComplete, getExternalStream };
+  }, [onError, onUploadComplete, getExternalStream]);
+
+  const releaseOwnedStream = useCallback(() => {
+    if (ownsStreamRef.current) {
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    }
+    mediaStreamRef.current = null;
+    ownsStreamRef.current = false;
+  }, []);
 
   const reportError = useCallback((caught: unknown) => {
     const message = getErrorMessage(caught);
@@ -86,21 +110,22 @@ export function useInterviewRecorder({
 
   const setCaptureEnabled = useCallback((enabled: boolean) => {
     captureEnabledRef.current = enabled;
-    mediaStreamRef.current?.getAudioTracks().forEach((track) => {
-      track.enabled = enabled;
-    });
+    // Only mutate track state when this hook owns the capture stream; LiveKit owns shared tracks.
+    if (ownsStreamRef.current) {
+      mediaStreamRef.current?.getAudioTracks().forEach((track) => {
+        track.enabled = enabled;
+      });
+    }
   }, []);
 
   const startRecording = useCallback(async () => {
     if (mediaRecorderRef.current?.state === 'recording') return;
     if (startPromiseRef.current) return startPromiseRef.current;
 
+    const currentToken = ++cancelTokenRef.current;
     const startPromise = (async () => {
       try {
         if (!userId) throw new Error('You must be signed in to record an interview.');
-        if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-          throw new Error('Audio recording is not supported by this browser.');
-        }
         if (typeof MediaRecorder === 'undefined') {
           throw new Error('MediaRecorder is not supported by this browser.');
         }
@@ -115,11 +140,39 @@ export function useInterviewRecorder({
           setError(null);
         }
 
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getAudioTracks().forEach((track) => {
-          track.enabled = captureEnabledRef.current;
-        });
+        // Reuse the active LiveKit microphone stream when available to avoid dual live captures.
+        const sharedStream = callbacksRef.current.getExternalStream?.() ?? null;
+        let stream: MediaStream;
+        let ownsStream = false;
+
+        if (sharedStream && sharedStream.getAudioTracks().some((t) => t.readyState === 'live')) {
+          stream = sharedStream;
+        } else {
+          if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+            throw new Error('Audio recording is not supported by this browser.');
+          }
+          const audioConstraint: boolean | MediaTrackConstraints = deviceId
+            ? { deviceId: { exact: deviceId } }
+            : true;
+          stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+          ownsStream = true;
+        }
+
+        // Release immediately if unmounted or stopped while getUserMedia was pending.
+        if (!mountedRef.current || cancelTokenRef.current !== currentToken) {
+          if (ownsStream) {
+            stream.getTracks().forEach((track) => track.stop());
+          }
+          return;
+        }
+
+        if (ownsStream) {
+          stream.getAudioTracks().forEach((track) => {
+            track.enabled = captureEnabledRef.current;
+          });
+        }
         mediaStreamRef.current = stream;
+        ownsStreamRef.current = ownsStream;
         chunksRef.current = [];
         recordingBlobRef.current = null;
         if (mountedRef.current) setChunks([]);
@@ -142,8 +195,7 @@ export function useInterviewRecorder({
         recorder.start(1000);
         if (mountedRef.current) setStatus('recording');
       } catch (caught) {
-        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
+        releaseOwnedStream();
         reportError(caught);
         throw caught;
       }
@@ -155,14 +207,18 @@ export function useInterviewRecorder({
     } finally {
       startPromiseRef.current = null;
     }
-  }, [reportError, userId]);
+  }, [deviceId, releaseOwnedStream, reportError, userId]);
 
   const stopRecorder = useCallback(async (): Promise<Blob | null> => {
     if (recordingBlobRef.current) return recordingBlobRef.current;
 
+    cancelTokenRef.current += 1;
     await startPromiseRef.current;
     const recorder = mediaRecorderRef.current;
-    if (!recorder) return null;
+    if (!recorder) {
+      releaseOwnedStream();
+      return null;
+    }
 
     const blob = await new Promise<Blob>((resolve, reject) => {
       const handleStop = () => {
@@ -186,11 +242,10 @@ export function useInterviewRecorder({
       }
     });
 
-    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-    mediaStreamRef.current = null;
+    releaseOwnedStream();
     mediaRecorderRef.current = null;
     return blob.size > 0 ? blob : null;
-  }, []);
+  }, [releaseOwnedStream]);
 
   const stopAndUpload = useCallback(async (): Promise<string | null> => {
     if (uploadedUrlRef.current) return uploadedUrlRef.current;
@@ -268,13 +323,13 @@ export function useInterviewRecorder({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      cancelTokenRef.current += 1;
       const recorder = mediaRecorderRef.current;
       if (recorder && recorder.state !== 'inactive') recorder.stop();
-      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
+      releaseOwnedStream();
       mediaRecorderRef.current = null;
     };
-  }, []);
+  }, [releaseOwnedStream]);
 
   return {
     status,

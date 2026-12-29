@@ -95,6 +95,10 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
     toast.error(`Interview audio was not saved: ${message}`);
   }, []);
 
+  const getExternalStreamRef = useRef<() => MediaStream | null>(() => null);
+  const selectedAudioInputIdRef = useRef<string | undefined>(undefined);
+  const getExternalStream = useCallback(() => getExternalStreamRef.current(), []);
+
   const {
     status: recordingStatus,
     chunks: recordingChunks,
@@ -104,6 +108,8 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
   } = useInterviewRecorder({
     interviewId: id,
     userId: user?.id,
+    deviceId: selectedAudioInputIdRef.current,
+    getExternalStream,
     onError: handleRecordingError,
   });
 
@@ -242,6 +248,9 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
     onError: handleError,
   });
 
+  getExternalStreamRef.current = livekit.getLocalAudioStream;
+  selectedAudioInputIdRef.current = livekit.selectedAudioInputId || undefined;
+
   const [isTranscribingChunk, setIsTranscribingChunk] = useState(false);
 
   const handleTranscribeRecordedAudio = useCallback(async () => {
@@ -260,12 +269,22 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
         method: 'POST',
         body: formData,
       });
-      const data = (await res.json()) as { success?: boolean; text?: string; error?: string };
-      if (data.success && data.text) {
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        text?: string;
+        error?: string;
+        code?: string;
+      } | null;
+      if (res.ok && data?.success && data.text) {
         livekit.setCurrentCandidateAnswer((prev: string) => (prev ? `${prev} ${data.text}` : data.text || ''));
         toast.success('Audio transcribed successfully with AI Whisper!');
       } else {
-        toast.info(data.error || 'Speech transcription complete.');
+        const message =
+          data?.error ||
+          (res.status === 503
+            ? 'Server speech-to-text is unavailable.'
+            : `Speech transcription failed (${res.status}).`);
+        toast.error(message);
       }
     } catch {
       toast.error('Failed to communicate with transcription service.');
@@ -783,6 +802,39 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
                 </div>
               </div>
 
+              {/* Actionable Microphone Permission / Device Recovery Notice */}
+              {livekit.microphoneError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-900/50 bg-red-950/30 p-3 text-xs text-red-200"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+                    <span>{livekit.microphoneError}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void livekit.refreshAudioDevices()}
+                      className="h-6 border-red-800 bg-red-950/50 text-[10px] text-red-100 hover:bg-red-900/60"
+                    >
+                      Refresh Devices
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void livekit.toggleMicrophone()}
+                      className="h-6 border-red-700 bg-red-900/40 text-[10px] text-red-100 hover:bg-red-800/60"
+                    >
+                      Retry Microphone
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {/* Status and Diagnostics Notice (Non-blocking) */}
               {(livekit.speechRecognitionError || !livekit.isSpeechRecognitionSupported) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-900/40 bg-amber-950/30 p-2.5 text-xs text-amber-300">
@@ -991,6 +1043,50 @@ export default function InterviewSessionPage({ params }: { params: { id: string 
           </Button>
         </div>
       )}
+
+      {/* Audio Input / Output Device Selection */}
+      <Card className="rounded-2xl border border-stone-800 bg-[#28201E] shadow-none">
+        <CardContent className="grid gap-3 p-4 sm:grid-cols-2">
+          <label className="space-y-1 text-xs text-stone-300">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400">Microphone Input</span>
+            <select
+              aria-label="Select microphone input"
+              value={livekit.selectedAudioInputId}
+              onChange={(e) => void livekit.selectAudioInputDevice(e.target.value)}
+              className="flex h-9 w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 text-xs text-stone-100 focus:border-[#D93829] focus:outline-none"
+            >
+              <option value="">Default microphone</option>
+              {livekit.audioInputDevices.map((device) => (
+                <option key={device.deviceId} value={device.deviceId}>
+                  {device.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs text-stone-300">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400">Speaker Output</span>
+            <select
+              aria-label="Select speaker output"
+              value={livekit.selectedAudioOutputId}
+              disabled={!livekit.isSinkIdSupported}
+              onChange={(e) => void livekit.selectAudioOutputDevice(e.target.value)}
+              className="flex h-9 w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 text-xs text-stone-100 focus:border-[#D93829] focus:outline-none disabled:opacity-50"
+            >
+              <option value="">Default speaker</option>
+              {livekit.audioOutputDevices.map((device) => (
+                <option key={device.deviceId} value={device.deviceId}>
+                  {device.label}
+                </option>
+              ))}
+            </select>
+            {!livekit.isSinkIdSupported && (
+              <span className="block text-[10px] text-stone-400">
+                Speaker switching is not supported by this browser; using system default output.
+              </span>
+            )}
+          </label>
+        </CardContent>
+      </Card>
 
       {/* End Interview */}
       <div className="flex items-center justify-between">

@@ -71,6 +71,36 @@ export const LIVEKIT_AUDIO_CAPTURE_DEFAULTS = {
   channelCount: 1,
 } as const;
 
+export interface MediaDeviceOption {
+  deviceId: string;
+  label: string;
+  kind: 'audioinput' | 'audiooutput';
+}
+
+type MediaElementWithSinkId = HTMLMediaElement & {
+  setSinkId?: (sinkId: string) => Promise<void>;
+};
+
+export function formatAudioDeviceError(error: unknown): string {
+  const errName = error instanceof Error ? error.name : '';
+  if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || error === 'not-allowed' || error === 'service-not-allowed') {
+    return 'Microphone permission denied. Allow microphone access in your browser site settings, then click Retry microphone.';
+  }
+  if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+    return 'No microphone detected. Connect a microphone and refresh your device list.';
+  }
+  if (errName === 'NotReadableError' || errName === 'TrackStartError' || error === 'audio-capture') {
+    return 'Microphone is unavailable or in use by another app. Close other apps using the mic and retry.';
+  }
+  if (errName === 'OverconstrainedError') {
+    return 'The selected audio device is unavailable. Pick a different microphone and retry.';
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim();
+  }
+  return 'Could not access your audio device. Check permissions and try again.';
+}
+
 export interface LiveKitResumeState {
   currentQuestion?: LiveKitQuestionPayload | null;
   transcripts?: LiveKitTranscriptEntry[];
@@ -88,6 +118,12 @@ export interface UseLiveKitInterviewReturn {
   isPaused: boolean;
   localAudioLevel: number;
   remoteAudioLevel: number;
+  audioInputDevices: MediaDeviceOption[];
+  audioOutputDevices: MediaDeviceOption[];
+  selectedAudioInputId: string;
+  selectedAudioOutputId: string;
+  isSinkIdSupported: boolean;
+  microphoneError: string | null;
   transcripts: LiveKitTranscriptEntry[];
   currentGreeting: string | null;
   currentQuestion: LiveKitQuestionPayload | null;
@@ -103,6 +139,10 @@ export interface UseLiveKitInterviewReturn {
   keyterms: string[];
   latencyMetrics: VoiceLatencyMetrics;
   latencyHistory: VoiceLatencySnapshot[];
+  refreshAudioDevices: () => Promise<void>;
+  selectAudioInputDevice: (deviceId: string) => Promise<void>;
+  selectAudioOutputDevice: (deviceId: string) => Promise<void>;
+  getLocalAudioStream: () => MediaStream | null;
   setVoiceLocale: (locale: string) => void;
   setSpeechRate: (rate: number) => void;
   setVoiceName: (voiceName: string | null) => void;
@@ -167,6 +207,10 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   const currentPlanIndexRef = useRef<number>(0);
   const currentInterviewIdRef = useRef<string>('');
   const hasCheckedMicPermissionRef = useRef(false);
+  const mountedRef = useRef(true);
+  const cachedLocalStreamRef = useRef<{ trackId: string; stream: MediaStream } | null>(null);
+  const selectedAudioInputIdRef = useRef('');
+  const selectedAudioOutputIdRef = useRef('');
   const wasInterviewerSpeakingRef = useRef(false);
   const isInterviewerSpeakingRef = useRef(false);
   const isMicrophoneEnabledRef = useRef(true);
@@ -198,6 +242,12 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   const [isPaused, setIsPaused] = useState(false);
   const [localAudioLevel, setLocalAudioLevel] = useState(0);
   const [remoteAudioLevel, setRemoteAudioLevel] = useState(0);
+  const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceOption[]>([]);
+  const [audioOutputDevices, setAudioOutputDevices] = useState<MediaDeviceOption[]>([]);
+  const [selectedAudioInputId, setSelectedAudioInputId] = useState('');
+  const [selectedAudioOutputId, setSelectedAudioOutputId] = useState('');
+  const [isSinkIdSupported, setIsSinkIdSupported] = useState(false);
+  const [microphoneError, setMicrophoneError] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<LiveKitTranscriptEntry[]>([]);
   const [currentGreeting, setCurrentGreeting] = useState<string | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState<LiveKitQuestionPayload | null>(null);
@@ -311,8 +361,9 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     sttRef.current?.setKeyterms(nextTerms);
   }, [options.targetRole, options.topics, options.candidateName, options.keyterms]);
 
-  // Initialize Speech Engines once on client
+  // Initialize Speech Engines and audio device discovery once on client
   useEffect(() => {
+    mountedRef.current = true;
     if (typeof window !== 'undefined') {
       const tts = new BrowserSpeechSynthesizer({
         locale: voiceLocale,
@@ -326,13 +377,159 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
       ttsRef.current = tts;
       sttRef.current = stt;
       setAvailableVoices(tts.getAvailableVoices(voiceLocale));
+
+      const probeAudio = document.createElement('audio') as MediaElementWithSinkId;
+      setIsSinkIdSupported(typeof probeAudio.setSinkId === 'function');
     }
     return () => {
+      mountedRef.current = false;
       ttsRef.current?.stop();
       sttRef.current?.stop();
     };
     // Initialize engines once; runtime updates go through setters/effects below
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const refreshAudioDevices = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      if (!mountedRef.current) return;
+      const inputs: MediaDeviceOption[] = [];
+      const outputs: MediaDeviceOption[] = [];
+      for (const device of devices) {
+        if (device.kind === 'audioinput') {
+          inputs.push({
+            deviceId: device.deviceId,
+            label: device.label || `Microphone ${inputs.length + 1}`,
+            kind: 'audioinput',
+          });
+        } else if (device.kind === 'audiooutput') {
+          outputs.push({
+            deviceId: device.deviceId,
+            label: device.label || `Speaker ${outputs.length + 1}`,
+            kind: 'audiooutput',
+          });
+        }
+      }
+      setAudioInputDevices(inputs);
+      setAudioOutputDevices(outputs);
+    } catch (err) {
+      if (mountedRef.current) {
+        setMicrophoneError(formatAudioDeviceError(err));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAudioDevices();
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.addEventListener) return;
+    const handleDeviceChange = () => {
+      void refreshAudioDevices();
+    };
+    navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    return () => {
+      navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+    };
+  }, [refreshAudioDevices]);
+
+  const getLocalAudioStream = useCallback((): MediaStream | null => {
+    const micPub = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone);
+    const mediaTrack = micPub?.track?.mediaStreamTrack;
+    if (!mediaTrack || mediaTrack.readyState !== 'live' || typeof MediaStream === 'undefined') {
+      cachedLocalStreamRef.current = null;
+      return null;
+    }
+    if (cachedLocalStreamRef.current?.trackId === mediaTrack.id) {
+      return cachedLocalStreamRef.current.stream;
+    }
+    const stream = new MediaStream([mediaTrack]);
+    cachedLocalStreamRef.current = { trackId: mediaTrack.id, stream };
+    return stream;
+  }, []);
+
+  const ensureMicrophonePermission = useCallback(async (): Promise<boolean> => {
+    if (getLocalAudioStream() !== null) {
+      hasCheckedMicPermissionRef.current = true;
+      if (mountedRef.current) setMicrophoneError(null);
+      return true;
+    }
+    if (hasCheckedMicPermissionRef.current) return true;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      const msg = 'Microphone capture is not supported in this browser.';
+      if (mountedRef.current) {
+        setMicrophoneError(msg);
+        setIsMicrophoneEnabled(false);
+      }
+      isMicrophoneEnabledRef.current = false;
+      return false;
+    }
+    try {
+      const deviceId = selectedAudioInputIdRef.current;
+      const audioConstraint: MediaTrackConstraints = deviceId
+        ? { ...LIVEKIT_AUDIO_CAPTURE_DEFAULTS, deviceId: { exact: deviceId } }
+        : { ...LIVEKIT_AUDIO_CAPTURE_DEFAULTS };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      // Release probe stream immediately even if component unmounted while awaiting permission.
+      stream.getTracks().forEach((track) => track.stop());
+      if (!mountedRef.current) return false;
+      hasCheckedMicPermissionRef.current = true;
+      setMicrophoneError(null);
+      void refreshAudioDevices();
+      return true;
+    } catch (err) {
+      const msg = formatAudioDeviceError(err);
+      if (mountedRef.current) {
+        setMicrophoneError(msg);
+        setIsMicrophoneEnabled(false);
+      }
+      isMicrophoneEnabledRef.current = false;
+      optionsRef.current.onError?.({ code: 'MIC_ACCESS_FAILED', message: msg });
+      return false;
+    }
+  }, [getLocalAudioStream, refreshAudioDevices]);
+
+  const selectAudioInputDevice = useCallback(
+    async (deviceId: string) => {
+      selectedAudioInputIdRef.current = deviceId;
+      setSelectedAudioInputId(deviceId);
+      setMicrophoneError(null);
+      const room = roomRef.current;
+      if (!room) return;
+      try {
+        await room.switchActiveDevice('audioinput', deviceId);
+        cachedLocalStreamRef.current = null;
+      } catch (err) {
+        const msg = formatAudioDeviceError(err);
+        setMicrophoneError(msg);
+        optionsRef.current.onError?.({ code: 'AUDIO_INPUT_SWITCH_FAILED', message: msg });
+      }
+    },
+    []
+  );
+
+  const selectAudioOutputDevice = useCallback(async (deviceId: string) => {
+    selectedAudioOutputIdRef.current = deviceId;
+    setSelectedAudioOutputId(deviceId);
+    const room = roomRef.current;
+    try {
+      if (room && typeof room.switchActiveDevice === 'function') {
+        await room.switchActiveDevice('audiooutput', deviceId);
+      }
+      const elements = Array.from(attachedAudioTracksRef.current.values()) as MediaElementWithSinkId[];
+      await Promise.all(
+        elements.map(async (el) => {
+          if (typeof el.setSinkId === 'function') {
+            await el.setSinkId(deviceId);
+          }
+        })
+      );
+      setMicrophoneError(null);
+    } catch (err) {
+      const msg = `Could not switch speaker output: ${formatAudioDeviceError(err)}`;
+      setMicrophoneError(msg);
+      optionsRef.current.onError?.({ code: 'AUDIO_OUTPUT_SWITCH_FAILED', message: msg });
+    }
   }, []);
 
   useEffect(() => {
@@ -423,27 +620,19 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   );
 
   const startListeningToCandidate = useCallback(async () => {
-    if (!sttRef.current || isPausedRef.current) return;
+    if (!sttRef.current || isPausedRef.current || !mountedRef.current) return;
     if (!sttRef.current.isSupported()) {
       setIsSpeechRecognitionSupported(false);
       return;
     }
     setIsSpeechRecognitionSupported(true);
 
-    // Ensure browser microphone permission is actively requested/granted without locking the device
-    if (!hasCheckedMicPermissionRef.current && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((track) => track.stop());
-        hasCheckedMicPermissionRef.current = true;
-      } catch (e) {
-        console.warn('Microphone permission check notice:', e);
-      }
-    }
+    const hasMic = await ensureMicrophonePermission();
+    if (!hasMic || !mountedRef.current || isPausedRef.current) return;
 
-    sttRef.current.start(
+    const started = sttRef.current.start(
       (text: string, isFinal: boolean, meta?: SpeechTranscriptMeta) => {
-        if (isPausedRef.current) return;
+        if (isPausedRef.current || !mountedRef.current) return;
 
         // Allow genuine candidate barge-in while ignoring interviewer TTS echo
         if (isInterviewerSpeakingRef.current) {
@@ -475,13 +664,25 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
         optionsRef.current.onTranscript?.(studentEntry);
       },
       (error: string) => {
+        if (!mountedRef.current) return;
         setSpeechRecognitionError(error);
+        if (error === 'not-allowed' || error === 'service-not-allowed' || error === 'audio-capture') {
+          setMicrophoneError(formatAudioDeviceError(error));
+          setIsMicrophoneEnabled(false);
+          isMicrophoneEnabledRef.current = false;
+        }
       },
       () => {
         markLatencyStage('last_voiced');
       }
     );
-  }, [addTranscript, interruptSpeech, markLatencyStage]);
+    if (!started && mountedRef.current) {
+      setSpeechRecognitionError('not-allowed');
+      setMicrophoneError(formatAudioDeviceError('not-allowed'));
+      setIsMicrophoneEnabled(false);
+      isMicrophoneEnabledRef.current = false;
+    }
+  }, [addTranscript, ensureMicrophonePermission, interruptSpeech, markLatencyStage]);
 
   const stopListeningToCandidate = useCallback(() => {
     sttRef.current?.stop();
@@ -591,17 +792,8 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
 
   // Activate browser voice interviewer if remote agent is not broadcasting
   const activateBrowserVoiceInterviewer = useCallback(() => {
-    if (hasRemoteInterviewerRef.current) return;
+    if (!mountedRef.current || hasRemoteInterviewerRef.current) return;
     if (currentQuestionRef.current !== null) return;
-
-    // Enable microphone by default for oral viva round
-    setIsMicrophoneEnabled(true);
-    if (!hasCheckedMicPermissionRef.current && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-        stream.getTracks().forEach((track) => track.stop());
-        hasCheckedMicPermissionRef.current = true;
-      }).catch(() => undefined);
-    }
 
     const targetRole = optionsRef.current.targetRole || 'Software Engineer';
     const topics = optionsRef.current.topics || [];
@@ -703,9 +895,16 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     if (track.kind !== Track.Kind.Audio || !audioContainerRef.current) return;
     if (track.sid && attachedAudioTracksRef.current.has(track.sid)) return;
 
-    const element = track.attach();
+    const element = track.attach() as MediaElementWithSinkId;
     element.autoplay = true;
     element.setAttribute('playsinline', '');
+    if (selectedAudioOutputIdRef.current && typeof element.setSinkId === 'function') {
+      void element.setSinkId(selectedAudioOutputIdRef.current).catch((err: unknown) => {
+        if (mountedRef.current) {
+          setMicrophoneError(`Could not route audio to selected speaker: ${formatAudioDeviceError(err)}`);
+        }
+      });
+    }
     audioContainerRef.current.appendChild(element);
     if (track.sid) {
       attachedAudioTracksRef.current.set(track.sid, element);
@@ -926,9 +1125,23 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
           });
         });
 
-        await room.localParticipant.setMicrophoneEnabled(true, LIVEKIT_AUDIO_CAPTURE_DEFAULTS);
-        setIsMicrophoneEnabled(true);
-        isMicrophoneEnabledRef.current = true;
+        const micOptions = selectedAudioInputIdRef.current
+          ? { ...LIVEKIT_AUDIO_CAPTURE_DEFAULTS, deviceId: { exact: selectedAudioInputIdRef.current } }
+          : LIVEKIT_AUDIO_CAPTURE_DEFAULTS;
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true, micOptions);
+          hasCheckedMicPermissionRef.current = true;
+          setIsMicrophoneEnabled(true);
+          isMicrophoneEnabledRef.current = true;
+          setMicrophoneError(null);
+          void refreshAudioDevices();
+        } catch (micErr) {
+          const msg = formatAudioDeviceError(micErr);
+          setMicrophoneError(msg);
+          setIsMicrophoneEnabled(false);
+          isMicrophoneEnabledRef.current = false;
+          optionsRef.current.onError?.({ code: 'MIC_ACCESS_FAILED', message: msg });
+        }
         setStatus('connected');
 
         if (hasResumeProgress) {
@@ -961,6 +1174,7 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
     ttsRef.current?.stop();
     sttRef.current?.stop();
+    cachedLocalStreamRef.current = null;
 
     if (!roomRef.current) return;
     setStatus('disconnecting');
@@ -975,16 +1189,31 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
   const toggleMicrophone = useCallback(async () => {
     const newState = !isMicrophoneEnabled;
     if (roomRef.current) {
-      await roomRef.current.localParticipant.setMicrophoneEnabled(newState);
-    } else if (newState && !hasCheckedMicPermissionRef.current && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((track) => track.stop());
-        hasCheckedMicPermissionRef.current = true;
-      } catch (e) {
-        console.warn('Microphone permission request error:', e);
+        const micOptions = selectedAudioInputIdRef.current
+          ? { ...LIVEKIT_AUDIO_CAPTURE_DEFAULTS, deviceId: { exact: selectedAudioInputIdRef.current } }
+          : LIVEKIT_AUDIO_CAPTURE_DEFAULTS;
+        await roomRef.current.localParticipant.setMicrophoneEnabled(newState, newState ? micOptions : undefined);
+        if (newState) {
+          hasCheckedMicPermissionRef.current = true;
+          setMicrophoneError(null);
+          void refreshAudioDevices();
+        } else {
+          cachedLocalStreamRef.current = null;
+        }
+      } catch (err) {
+        const msg = formatAudioDeviceError(err);
+        setMicrophoneError(msg);
+        setIsMicrophoneEnabled(false);
+        isMicrophoneEnabledRef.current = false;
+        optionsRef.current.onError?.({ code: 'MIC_ACCESS_FAILED', message: msg });
+        return;
       }
+    } else if (newState) {
+      const granted = await ensureMicrophonePermission();
+      if (!granted) return;
     }
+
     setIsMicrophoneEnabled(newState);
     isMicrophoneEnabledRef.current = newState;
     if (!newState) {
@@ -992,7 +1221,7 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     } else if (!isPausedRef.current) {
       void startListeningToCandidate();
     }
-  }, [isMicrophoneEnabled, startListeningToCandidate, stopListeningToCandidate]);
+  }, [ensureMicrophonePermission, isMicrophoneEnabled, refreshAudioDevices, startListeningToCandidate, stopListeningToCandidate]);
 
   const toggleSpeaker = useCallback(async () => {
     const room = roomRef.current;
@@ -1145,9 +1374,11 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
 
   useEffect(() => {
     return () => {
+      mountedRef.current = false;
       if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
       ttsRef.current?.stop();
       sttRef.current?.stop();
+      cachedLocalStreamRef.current = null;
       if (roomRef.current) {
         roomRef.current.disconnect();
         roomRef.current = null;
@@ -1168,6 +1399,12 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     isPaused,
     localAudioLevel,
     remoteAudioLevel,
+    audioInputDevices,
+    audioOutputDevices,
+    selectedAudioInputId,
+    selectedAudioOutputId,
+    isSinkIdSupported,
+    microphoneError,
     transcripts,
     currentGreeting,
     currentQuestion,
@@ -1183,6 +1420,10 @@ export function useLiveKitInterview(options: UseLiveKitInterviewOptions = {}): U
     keyterms,
     latencyMetrics,
     latencyHistory,
+    refreshAudioDevices,
+    selectAudioInputDevice,
+    selectAudioOutputDevice,
+    getLocalAudioStream,
     setVoiceLocale,
     setSpeechRate,
     setVoiceName,

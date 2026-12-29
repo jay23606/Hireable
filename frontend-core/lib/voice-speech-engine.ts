@@ -981,6 +981,7 @@ export class BrowserSpeechRecognizer {
   private accumulatedFinalText = '';
   private currentFullTranscript = '';
   private consecutiveErrors = 0;
+  private lastSyncError: string | null = null;
   private locale: string;
   private keyterms: string[];
   private maxAlternatives: number;
@@ -1089,8 +1090,20 @@ export class BrowserSpeechRecognizer {
           return;
         }
 
-        console.warn('Speech recognition notice:', err);
         this.consecutiveErrors++;
+
+        // Permission denials must fail immediately and never retry in a loop
+        if (err === 'not-allowed' || err === 'service-not-allowed') {
+          this.lastSyncError = err;
+          this.isListening = false;
+          this.isRecognitionActive = false;
+          if (this.restartTimeout !== null && typeof window !== 'undefined') {
+            window.clearTimeout(this.restartTimeout);
+            this.restartTimeout = null;
+          }
+          this.onErrorCallback?.(err);
+          return;
+        }
 
         // If network error occurred, discard the instance so a fresh WebSocket is created next time
         if (err === 'network') {
@@ -1103,11 +1116,12 @@ export class BrowserSpeechRecognizer {
         }
 
         // Only alert on persistent permission or fatal issues
-        if (err === 'not-allowed' || this.consecutiveErrors >= 3) {
+        if (err === 'audio-capture' || this.consecutiveErrors >= 3) {
+          this.lastSyncError = err;
           this.onErrorCallback?.(err);
         }
 
-        if (this.isListening && err !== 'not-allowed') {
+        if (this.isListening && err !== 'audio-capture') {
           this.scheduleRestart(err === 'network' ? 1200 : 400);
         }
       };
@@ -1145,8 +1159,14 @@ export class BrowserSpeechRecognizer {
     }
     if (!this.recognition) return false;
     if (this.isRecognitionActive) return true;
+    this.lastSyncError = null;
     try {
       this.recognition.start();
+      if (this.lastSyncError === 'not-allowed' || this.lastSyncError === 'service-not-allowed' || this.lastSyncError === 'audio-capture') {
+        this.isRecognitionActive = false;
+        this.isListening = false;
+        return false;
+      }
       this.isRecognitionActive = true;
       return true;
     } catch (e) {
@@ -1155,16 +1175,32 @@ export class BrowserSpeechRecognizer {
         this.isRecognitionActive = true;
         return true;
       }
+      if (errStr.includes('NotAllowedError') || errStr.toLowerCase().includes('not-allowed')) {
+        this.lastSyncError = 'not-allowed';
+        this.isRecognitionActive = false;
+        this.isListening = false;
+        this.onErrorCallback?.('not-allowed');
+        return false;
+      }
       // If start failed due to stale or invalid state, recreate fresh instance and retry once
       try {
         this.recognition = null;
         this.initRecognition();
         const freshRec = this.recognition as SpeechRecognitionInstance | null;
-        freshRec?.start();
+        if (!freshRec) return false;
+        this.lastSyncError = null;
+        freshRec.start();
+        if (this.lastSyncError === 'not-allowed' || this.lastSyncError === 'service-not-allowed' || this.lastSyncError === 'audio-capture') {
+          this.isRecognitionActive = false;
+          this.isListening = false;
+          return false;
+        }
         this.isRecognitionActive = true;
         return true;
       } catch (inner) {
-        console.warn('SpeechRecognition retry failed:', inner);
+        this.isRecognitionActive = false;
+        this.isListening = false;
+        this.onErrorCallback?.(String(inner));
         return false;
       }
     }
@@ -1216,11 +1252,15 @@ export class BrowserSpeechRecognizer {
       window.clearTimeout(this.restartTimeout);
       this.restartTimeout = null;
     }
-    if (this.recognition && this.isRecognitionActive) {
+    if (this.recognition) {
       try {
-        this.recognition.stop();
+        if (typeof this.recognition.abort === 'function') {
+          this.recognition.abort();
+        } else if (this.isRecognitionActive) {
+          this.recognition.stop();
+        }
       } catch {
-        // Safe ignore
+        // Safe ignore when recognizer is already stopped
       }
     }
     this.isRecognitionActive = false;

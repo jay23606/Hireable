@@ -23,6 +23,21 @@ export async function POST(req: NextRequest) {
     const deepgramKey = process.env.DEEPGRAM_API_KEY?.trim();
     const openAiKey = process.env.OPENAI_API_KEY?.trim();
 
+    if (!groqKey && !deepgramKey && !openAiKey) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'STT_UNAVAILABLE',
+          error:
+            'Server speech-to-text is unavailable: no STT provider keys (GROQ_API_KEY, DEEPGRAM_API_KEY, OPENAI_API_KEY) are configured.',
+          fallbackToBrowser: true,
+        },
+        { status: 503 }
+      );
+    }
+
+    let providerFailed = false;
+
     // 1. Try Groq Whisper (ultra-fast, free tier available, extremely accurate)
     if (groqKey) {
       try {
@@ -50,10 +65,12 @@ export async function POST(req: NextRequest) {
             });
           }
         } else {
+          providerFailed = true;
           const errText = await groqRes.text().catch(() => '');
           console.warn('Groq transcription returned non-ok:', groqRes.status, errText);
         }
       } catch (err) {
+        providerFailed = true;
         console.warn('Groq transcription request failed:', err);
       }
     }
@@ -91,8 +108,11 @@ export async function POST(req: NextRequest) {
               provider: 'deepgram',
             });
           }
+        } else {
+          providerFailed = true;
         }
       } catch (err) {
+        providerFailed = true;
         console.warn('Deepgram transcription request failed:', err);
       }
     }
@@ -121,19 +141,36 @@ export async function POST(req: NextRequest) {
               provider: 'openai-whisper',
             });
           }
+        } else {
+          providerFailed = true;
         }
       } catch (err) {
+        providerFailed = true;
         console.warn('OpenAI transcription request failed:', err);
       }
     }
 
-    // No server keys configured or all providers returned empty
-    return NextResponse.json({
-      success: false,
-      error:
-        'No server STT keys (GROQ_API_KEY, DEEPGRAM_API_KEY, OPENAI_API_KEY) configured or audio was silent.',
-      fallbackToBrowser: true,
-    });
+    if (providerFailed) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'STT_PROVIDER_ERROR',
+          error: 'Server speech-to-text providers failed to transcribe the audio.',
+          fallbackToBrowser: true,
+        },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        success: false,
+        code: 'EMPTY_AUDIO',
+        error: 'No speech was detected in the recorded audio.',
+        fallbackToBrowser: true,
+      },
+      { status: 422 }
+    );
   } catch (error) {
     console.error('Transcription API error:', error);
     return NextResponse.json(
