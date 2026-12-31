@@ -131,3 +131,138 @@ export function clampRecordingSignedUrlTtl(ttlSeconds?: number): number {
   }
   return Math.min(Math.floor(ttlSeconds), INTERVIEW_RECORDING_SIGNED_URL_TTL_SECONDS);
 }
+
+export type InterviewAudioStatus =
+  | 'available'
+  | 'expired'
+  | 'missing'
+  | 'error'
+  | 'no_consent'
+  | 'upload_failed'
+  | 'text_mode';
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function formatAudioTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+  const totalSeconds = Math.floor(seconds);
+  const hours = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+  const mmss = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  return hours > 0 ? `${hours}:${mmss}` : mmss;
+}
+
+function formatVttTime(seconds: number): string {
+  const safeMs = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
+  const hours = Math.floor(safeMs / 3_600_000);
+  const mins = Math.floor((safeMs % 3_600_000) / 60_000);
+  const secs = Math.floor((safeMs % 60_000) / 1000);
+  const ms = safeMs % 1000;
+  return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
+}
+
+/**
+ * Resolves a transcript timestamp to relative playback seconds.
+ * Values > 100000 are treated as epoch milliseconds relative to baseEpochMs;
+ * smaller values (including relative offsets >= 3600s) are treated as seconds.
+ */
+export function resolveTranscriptTimestampSeconds(
+  timestamp: number,
+  baseEpochMs = 0,
+): number {
+  if (!Number.isFinite(timestamp) || timestamp < 0) return 0;
+  if (baseEpochMs > 100_000 && timestamp >= baseEpochMs) {
+    return Math.max(0, (timestamp - baseEpochMs) / 1000);
+  }
+  if (timestamp > 100_000) {
+    return 0;
+  }
+  return timestamp;
+}
+
+export function resolveAbsentAudioStatus(
+  config?: unknown,
+  result?: unknown,
+): Exclude<InterviewAudioStatus, 'available' | 'expired' | 'error'> {
+  const cfg = asRecord(config);
+  const res = asRecord(result);
+
+  const consentCandidates = [
+    cfg.recording_consent,
+    cfg.recordingConsent,
+    res.recording_consent,
+    res.recordingConsent,
+  ];
+  for (const candidate of consentCandidates) {
+    if (candidate === false) return 'no_consent';
+    if (typeof candidate === 'string') {
+      const token = candidate.trim().toLowerCase();
+      if (['declined', 'withdrawn', 'revoked', 'false', 'denied'].includes(token)) {
+        return 'no_consent';
+      }
+    }
+  }
+
+  const uploadStatusCandidates = [
+    cfg.audio_upload_status,
+    cfg.recording_upload_status,
+    res.audio_upload_status,
+    res.recording_upload_status,
+    res.audio_status,
+    res.audioStatus,
+  ];
+  for (const candidate of uploadStatusCandidates) {
+    if (typeof candidate === 'string') {
+      const token = candidate.trim().toLowerCase();
+      if (token === 'upload_failed' || token === 'failed' || token === 'error') {
+        return 'upload_failed';
+      }
+      if (token === 'no_consent') return 'no_consent';
+    }
+  }
+  if (res.audio_upload_failed === true || res.recording_upload_failed === true) {
+    return 'upload_failed';
+  }
+
+  const modeCandidates = [cfg.mode, res.mode, cfg.type];
+  for (const candidate of modeCandidates) {
+    if (typeof candidate === 'string') {
+      const token = candidate.trim().toLowerCase();
+      if (['text', 'text_only', 'chat', 'coding', 'coding_only'].includes(token)) {
+        return 'text_mode';
+      }
+    }
+  }
+
+  return 'missing';
+}
+
+export function buildTranscriptVtt(
+  cues: ReadonlyArray<{ speaker: string; text: string; seconds: number }>,
+): string | null {
+  const validCues = cues
+    .map((cue) => ({
+      speaker: cue.speaker.trim(),
+      text: cue.text.replace(/\r?\n/g, ' ').trim(),
+      seconds: Math.max(0, Number.isFinite(cue.seconds) ? cue.seconds : 0),
+    }))
+    .filter((cue) => cue.text.length > 0);
+
+  if (validCues.length === 0) return null;
+
+  const lines = ['WEBVTT', ''];
+  for (let i = 0; i < validCues.length; i += 1) {
+    const current = validCues[i];
+    const next = validCues[i + 1];
+    const endSeconds = next && next.seconds > current.seconds ? next.seconds : current.seconds + 4;
+    lines.push(`${formatVttTime(current.seconds)} --> ${formatVttTime(endSeconds)}`);
+    lines.push(current.speaker ? `${current.speaker}: ${current.text}` : current.text);
+    lines.push('');
+  }
+  return lines.join('\n');
+}

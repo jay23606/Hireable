@@ -36,11 +36,18 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import type { LiveKitTranscriptEntry } from '@/types';
+import {
+  buildTranscriptVtt,
+  formatAudioTime,
+  resolveTranscriptTimestampSeconds,
+  type InterviewAudioStatus,
+} from '@/lib/interview-recording';
 import { toast } from 'sonner';
 
 interface InterviewAuditPlayerProps {
   audioUrl?: string | null;
-  audioStatus?: 'available' | 'expired' | 'missing' | 'error';
+  captionsUrl?: string | null;
+  audioStatus?: InterviewAudioStatus;
   isRefreshingAudio?: boolean;
   onRefreshAudio?: () => void | Promise<void>;
   isDeletingAudio?: boolean;
@@ -48,27 +55,13 @@ interface InterviewAuditPlayerProps {
   transcript: LiveKitTranscriptEntry[];
 }
 
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-}
-
 function formatTimestampBadge(timestamp: number, baseTimestamp?: number): string {
-  if (timestamp < 3600) {
-    // Relative seconds already
-    return formatTime(timestamp);
-  }
-  if (baseTimestamp && timestamp >= baseTimestamp) {
-    // Epoch timestamp relative to start
-    return formatTime((timestamp - baseTimestamp) / 1000);
-  }
-  return formatTime(timestamp % 3600);
+  return formatAudioTime(resolveTranscriptTimestampSeconds(timestamp, baseTimestamp));
 }
 
 export function InterviewAuditPlayer({
   audioUrl,
+  captionsUrl,
   audioStatus = 'missing',
   isRefreshingAudio = false,
   onRefreshAudio,
@@ -95,14 +88,50 @@ export function InterviewAuditPlayer({
   }, [audioUrl]);
 
   const hasPlayableAudio = Boolean(audioUrl && !playbackFailed);
-  const hasDeletableRecording = Boolean(onDeleteAudio && (hasPlayableAudio || audioStatus !== 'missing'));
-  const showRefreshBanner = !hasPlayableAudio && (playbackFailed || audioStatus === 'expired' || audioStatus === 'error');
+  const hasDeletableRecording = Boolean(
+    onDeleteAudio && (hasPlayableAudio || (audioStatus !== 'missing' && audioStatus !== 'no_consent' && audioStatus !== 'text_mode')),
+  );
+  const showRefreshBanner =
+    !hasPlayableAudio &&
+    (playbackFailed || audioStatus === 'expired' || audioStatus === 'error' || audioStatus === 'upload_failed');
 
   const baseTimestamp = useMemo(() => {
     if (!transcript.length) return 0;
     const first = transcript[0].timestamp;
     return first > 100000 ? first : 0;
   }, [transcript]);
+
+  const [generatedCaptionsUrl, setGeneratedCaptionsUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (captionsUrl || !hasPlayableAudio || transcript.length === 0) {
+      setGeneratedCaptionsUrl(null);
+      return;
+    }
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      setGeneratedCaptionsUrl(null);
+      return;
+    }
+    const vtt = buildTranscriptVtt(
+      transcript.map((entry) => ({
+        speaker: entry.speaker === 'interviewer' ? 'Interviewer' : 'Candidate',
+        text: entry.text,
+        seconds: resolveTranscriptTimestampSeconds(entry.timestamp, baseTimestamp),
+      })),
+    );
+    if (!vtt) {
+      setGeneratedCaptionsUrl(null);
+      return;
+    }
+    const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+    setGeneratedCaptionsUrl(blobUrl);
+    return () => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
+  }, [captionsUrl, hasPlayableAudio, transcript, baseTimestamp]);
+
+  const effectiveCaptionsUrl = captionsUrl || generatedCaptionsUrl;
 
   const togglePlay = useCallback(() => {
     if (!audioRef.current) return;
@@ -117,7 +146,8 @@ export function InterviewAuditPlayer({
 
   const seek = useCallback((timeInSeconds: number) => {
     if (!audioRef.current) return;
-    audioRef.current.currentTime = Math.max(0, Math.min(timeInSeconds, duration || 3600));
+    const safeTarget = Math.max(0, timeInSeconds);
+    audioRef.current.currentTime = duration > 0 ? Math.min(safeTarget, duration) : safeTarget;
     if (!isPlaying) {
       void audioRef.current.play().catch(() => undefined);
     }
@@ -251,13 +281,23 @@ export function InterviewAuditPlayer({
                 setPlaybackFailed(true);
               }}
               onEnded={() => setIsPlaying(false)}
-            />
+            >
+              {effectiveCaptionsUrl ? (
+                <track
+                  kind="captions"
+                  src={effectiveCaptionsUrl}
+                  srcLang="en"
+                  label="English captions"
+                  default
+                />
+              ) : null}
+            </audio>
 
             {/* Scrubber Progress Bar */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-mono text-stone-400">
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(duration)}</span>
+                <span>{formatAudioTime(currentTime)}</span>
+                <span>{formatAudioTime(duration)}</span>
               </div>
               <input
                 type="range"
@@ -265,6 +305,8 @@ export function InterviewAuditPlayer({
                 max={duration || 100}
                 step={0.1}
                 value={currentTime}
+                aria-label="Seek recording"
+                aria-valuetext={formatAudioTime(currentTime)}
                 onChange={(e) => seek(parseFloat(e.target.value))}
                 className="w-full h-1.5 bg-stone-800 rounded-lg appearance-none cursor-pointer accent-[#D93829]"
               />
@@ -278,9 +320,10 @@ export function InterviewAuditPlayer({
                   size="icon"
                   onClick={() => jump(-5)}
                   className="h-8 w-8 rounded-lg border-stone-800 bg-stone-900 text-stone-300 hover:bg-stone-800"
+                  aria-label="Rewind 5 seconds"
                   title="Rewind 5s"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
                 <Button
                   onClick={togglePlay}
@@ -301,14 +344,19 @@ export function InterviewAuditPlayer({
                   size="icon"
                   onClick={() => jump(5)}
                   className="h-8 w-8 rounded-lg border-stone-800 bg-stone-900 text-stone-300 hover:bg-stone-800"
+                  aria-label="Forward 5 seconds"
                   title="Forward 5s"
                 >
-                  <RotateCw className="h-3.5 w-3.5" />
+                  <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </div>
 
               {/* Speed Controls */}
-              <div className="flex items-center gap-1 bg-stone-950 p-1 rounded-lg border border-stone-800">
+              <div
+                role="group"
+                aria-label="Playback speed"
+                className="flex items-center gap-1 bg-stone-950 p-1 rounded-lg border border-stone-800"
+              >
                 {([1, 1.25, 1.5, 2] as const).map((rate) => (
                   <button
                     key={rate}
@@ -331,9 +379,10 @@ export function InterviewAuditPlayer({
                   variant="ghost"
                   size="icon"
                   onClick={toggleMute}
+                  aria-label={isMuted || volume === 0 ? 'Unmute audio' : 'Mute audio'}
                   className="h-8 w-8 text-stone-400 hover:text-stone-200"
                 >
-                  {isMuted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  {isMuted || volume === 0 ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
                 </Button>
                 <input
                   type="range"
@@ -341,6 +390,8 @@ export function InterviewAuditPlayer({
                   max={1}
                   step={0.05}
                   value={isMuted ? 0 : volume}
+                  aria-label="Audio volume"
+                  aria-valuetext={`${Math.round((isMuted ? 0 : volume) * 100)}%`}
                   onChange={(e) => {
                     const next = parseFloat(e.target.value);
                     setVolume(next);
@@ -363,12 +414,14 @@ export function InterviewAuditPlayer({
             <div className="flex items-center gap-2.5">
               <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
               <span>
-                {audioStatus === 'error'
+                {audioStatus === 'upload_failed'
+                  ? 'Audio recording upload failed for this session. Your transcript remains available below.'
+                  : audioStatus === 'error'
                   ? 'Unable to load temporary audio playback link. Your transcript remains available below.'
                   : 'Audio playback link expired or could not be loaded. Refresh to generate a new 15-minute link.'}
               </span>
             </div>
-            {onRefreshAudio && (
+            {onRefreshAudio && audioStatus !== 'upload_failed' && (
               <Button
                 type="button"
                 variant="outline"
@@ -386,7 +439,11 @@ export function InterviewAuditPlayer({
           <div className="flex items-center gap-2.5 rounded-xl border border-stone-800 bg-stone-900/40 p-3.5 text-xs text-stone-400">
             <Radio className="h-4 w-4 text-stone-400 shrink-0" />
             <span>
-              Voice audio recording was not captured for this session (Text mode or microphone disabled). Verified chronological transcript is preserved below.
+              {audioStatus === 'no_consent'
+                ? 'Audio recording was not saved because recording consent was declined or withdrawn. Verified chronological transcript is preserved below.'
+                : audioStatus === 'text_mode'
+                ? 'Voice audio recording was not captured because this session ran in text or coding mode. Verified chronological transcript is preserved below.'
+                : 'Voice audio recording was not captured for this session. Verified chronological transcript is preserved below.'}
             </span>
           </div>
         )}
@@ -414,11 +471,7 @@ export function InterviewAuditPlayer({
             filteredTranscript.map((entry, index) => {
               const isInterviewer = entry.speaker === 'interviewer';
               const timeDisplay = formatTimestampBadge(entry.timestamp, baseTimestamp);
-              const timeSeconds = entry.timestamp < 3600
-                ? entry.timestamp
-                : baseTimestamp
-                ? (entry.timestamp - baseTimestamp) / 1000
-                : 0;
+              const timeSeconds = resolveTranscriptTimestampSeconds(entry.timestamp, baseTimestamp);
 
               return (
                 <div

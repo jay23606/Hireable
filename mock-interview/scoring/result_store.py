@@ -52,7 +52,7 @@ class SupabaseResultStore:
         *,
         attempt_number: int = 1,
         mode: str = "hosted_api",
-        duration_minutes: int = 18,
+        duration_minutes: int | None = None,
     ) -> None:
         if not student_id:
             raise PersistenceError("student identity is required")
@@ -60,7 +60,7 @@ class SupabaseResultStore:
             raise PersistenceError("attempt number must be positive")
         if mode not in {"hosted_api", "ollama_local"}:
             raise PersistenceError("mode must be hosted_api or ollama_local")
-        if duration_minutes < 0:
+        if duration_minutes is not None and duration_minutes < 0:
             raise PersistenceError("duration must not be negative")
         if not self.url or not self.service_key:
             raise PersistenceError("Supabase persistence is not configured")
@@ -140,6 +140,7 @@ class SupabaseInterviewSessionStore:
             "improvement_areas": result.improvement_areas,
             "evaluation_mode": result.evaluation_mode,
             "is_fallback": result.is_fallback,
+            "is_provisional": getattr(result, "is_provisional", False),
         }
         code_history_val = getattr(result, "code_history", None) or (
             result.coding_result.get("code")

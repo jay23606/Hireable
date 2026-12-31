@@ -54,7 +54,7 @@ def test_result_store_maps_confirmed_rituraj_columns(monkeypatch):
     ]
 
 
-def test_result_store_defaults_to_target_duration(monkeypatch):
+def test_result_store_does_not_fabricate_default_duration(monkeypatch):
     captured = {}
 
     def fake_urlopen(req, timeout):
@@ -67,7 +67,7 @@ def test_result_store_defaults_to_target_duration(monkeypatch):
         service_key="server-only",
     ).save("student-1", _result(78.5))
 
-    assert captured["payload"]["duration_minutes"] == 18
+    assert captured["payload"]["duration_minutes"] is None
 
 
 def _result(score):

@@ -26,6 +26,10 @@ import { Badge } from '@/components/ui/badge';
 import { DemoLabel } from '@/components/shared/demo-label';
 import { useInterviewStore } from '@/stores/interview-store';
 import { useLiveKitInterviewStore } from '@/stores/livekit-interview-store';
+import {
+  resolveAbsentAudioStatus,
+  type InterviewAudioStatus,
+} from '@/lib/interview-recording';
 import { useAuthStore } from '@/stores/auth-store';
 import { supabase } from '@/lib/supabase-client';
 import { toast } from '@/lib/toast';
@@ -98,7 +102,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
   const [liveKitResults, setLiveKitResults] = useState<LiveKitResultsPayload | null>(null);
   const [liveKitLoading, setLiveKitLoading] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [audioStatus, setAudioStatus] = useState<'available' | 'expired' | 'missing' | 'error'>('missing');
+  const [audioStatus, setAudioStatus] = useState<InterviewAudioStatus>('missing');
   const [isRefreshingAudio, setIsRefreshingAudio] = useState(false);
   const [isDeletingAudio, setIsDeletingAudio] = useState(false);
   const [codeHistory, setCodeHistory] = useState<string | null>(null);
@@ -268,7 +272,7 @@ export default function ResultsPage({ params }: { params: { id: string } }) {
             void refreshAudioUrl();
           } else {
             setAudioUrl(null);
-            setAudioStatus('missing');
+            setAudioStatus(resolveAbsentAudioStatus(data.config, data.result));
           }
           if (typeof data.code_history === 'string' && data.code_history.trim()) {
             setCodeHistory(data.code_history);
@@ -677,7 +681,7 @@ function LiveKitResultsView({
   results: LiveKitResultsPayload | null;
   loading: boolean;
   audioUrl?: string | null;
-  audioStatus?: 'available' | 'expired' | 'missing' | 'error';
+  audioStatus?: InterviewAudioStatus;
   isRefreshingAudio?: boolean;
   onRefreshAudio?: () => void | Promise<void>;
   isDeletingAudio?: boolean;

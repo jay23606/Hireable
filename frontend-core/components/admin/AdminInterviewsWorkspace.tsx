@@ -33,6 +33,7 @@ import {
   type FacultyVivaRecord,
   type VivaTranscriptTurn,
 } from '@/lib/admin-interviews';
+import { buildTranscriptVtt, formatAudioTime } from '@/lib/interview-recording';
 
 interface AdminInterviewsWorkspaceProps {
   interviews: FacultyVivaRecord[];
@@ -58,9 +59,7 @@ const FOCUSABLE_SELECTOR = [
 ].join(',');
 
 function formatTimestamp(value: number): string {
-  const seconds = Math.max(0, Math.floor(value));
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+  return formatAudioTime(Math.max(0, value));
 }
 
 function initials(value: string): string {
@@ -178,6 +177,36 @@ export function AdminInterviewsWorkspace({
   }, [selected, isRefreshingAudio]);
 
   const effectiveTotal = loadError ? null : (totalCount ?? interviews.length);
+  const [captionsUrl, setCaptionsUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selected?.audioUrl || audioPlaybackFailed || selected.transcript.length === 0) {
+      setCaptionsUrl(null);
+      return;
+    }
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      setCaptionsUrl(null);
+      return;
+    }
+    const vtt = buildTranscriptVtt(
+      selected.transcript.map((turn) => ({
+        speaker: turn.speaker === 'ai' ? 'Interviewer' : 'Candidate',
+        text: turn.text,
+        seconds: turn.timestampSeconds,
+      })),
+    );
+    if (!vtt) {
+      setCaptionsUrl(null);
+      return;
+    }
+    const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+    setCaptionsUrl(blobUrl);
+    return () => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
+  }, [selected, audioPlaybackFailed]);
   const totalPages = effectiveTotal === null ? 1 : Math.max(1, Math.ceil(effectiveTotal / Math.max(1, pageSize)));
   const isMultiPage = effectiveTotal !== null && effectiveTotal > interviews.length;
 
@@ -773,6 +802,15 @@ export function AdminInterviewsWorkspace({
                             className="w-full"
                             aria-label="Interview audio recording"
                           >
+                            {captionsUrl ? (
+                              <track
+                                kind="captions"
+                                src={captionsUrl}
+                                srcLang="en"
+                                label="English captions"
+                                default
+                              />
+                            ) : null}
                             Your browser does not support audio playback.
                           </audio>
                           {selected.audioConsent === 'unknown' && (

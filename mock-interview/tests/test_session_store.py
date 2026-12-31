@@ -53,7 +53,39 @@ def test_platform_store_patches_authoritative_interview_session(monkeypatch):
     assert captured["payload"]["result"]["interview_score"] == 84
     assert captured["payload"]["transcript"][0]["text"] == "A complete answer."
     assert captured["payload"]["viva_scores"]["dimensions"]["technical_depth"]["score"] == 84
+    assert captured["payload"]["viva_scores"]["is_provisional"] is False
     assert captured["payload"]["status"] == "completed"
+
+
+def test_platform_store_persists_is_provisional_in_viva_scores(monkeypatch):
+    captured = {}
+
+    def fake_urlopen(req, timeout):
+        captured["payload"] = json.loads(req.data.decode())
+        return FakeResponse()
+
+    monkeypatch.setattr("scoring.result_store.request.urlopen", fake_urlopen)
+    SupabaseInterviewSessionStore(
+        url="https://example.supabase.co",
+        service_key="server-only",
+    ).save(
+        "intv-prov",
+        InterviewResult(
+            interview_score=70,
+            transcript=[TranscriptTurn(speaker="student", text="Partial session.")],
+            summary="Fallback evaluation.",
+            strengths=["Clear framing"],
+            improvement_areas=["Elaborate further"],
+            is_provisional=True,
+            dimensions={
+                "communication": DimensionScore(score=70),
+                "technical_depth": DimensionScore(score=70),
+                "behavioral": DimensionScore(score=70),
+            },
+        ),
+    )
+
+    assert captured["payload"]["viva_scores"]["is_provisional"] is True
 
 
 def test_platform_store_persists_raw_transcript_before_scoring(monkeypatch):
