@@ -85,7 +85,8 @@ async function resolveOrCreateProfile(authUser: {
   const fallbackEmail = authUser.email ?? 'candidate@prepcopilot.local';
 
   try {
-    const initialRole: UserRole = authUser.user_metadata?.role === 'admin' ? 'admin' : 'student';
+    // Fail closed to student on client-initiated fallback; authoritative role comes from public.profiles.
+    const initialRole: UserRole = 'student';
 
     await supabase.from('profiles').upsert(
       {
@@ -102,7 +103,7 @@ async function resolveOrCreateProfile(authUser: {
     // non-blocking
   }
 
-  const resolvedRole: UserRole = authUser.user_metadata?.role === 'admin' ? 'admin' : 'student';
+  const resolvedRole: UserRole = 'student';
 
   return (
     profile ?? {
