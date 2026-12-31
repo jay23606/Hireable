@@ -809,7 +809,7 @@ export function JobsFeedClient({
                     className="rounded-lg bg-[#D93829] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#C22F21]"
                   >
                     <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', isDiscovering && 'animate-spin')} />
-                    {isDiscovering ? 'Scanning...' : 'Scan for Opportunities'}
+                    {isDiscovering ? 'Scanning...' : 'Find opportunities'}
                   </Button>
                   <Link href="/dashboard/profile">
                     <Button variant="outline" className="rounded-lg border-stone-700 bg-stone-800 px-4 text-xs font-semibold text-stone-200 hover:bg-stone-700">

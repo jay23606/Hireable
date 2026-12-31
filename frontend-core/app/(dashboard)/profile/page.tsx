@@ -1284,7 +1284,7 @@ export default function ProfilePage() {
             {/* Resume Dropzone */}
             <div>
               <label htmlFor="profile-resume-input" className="mb-2 block text-xs font-semibold text-stone-300">
-                Resume PDF or DOCX (Active in copilot)
+                Resume (PDF or DOCX)
               </label>
               <div
                 onDragOver={(e) => {

@@ -267,10 +267,10 @@ export default function DashboardHomePage() {
         <section aria-labelledby="interview-hub-heading" className="space-y-4">
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-xs font-semibold text-stone-400">Mock interview practice</p>
-              <h2 id="interview-hub-heading" className="mt-1 text-xl font-bold text-stone-100">Two-round interview practice</h2>
+              <p className="text-xs font-semibold text-stone-400">Mock interviews</p>
+              <h2 id="interview-hub-heading" className="mt-1 text-xl font-bold text-stone-100">Two-round practice</h2>
             </div>
-            <p className="text-xs text-stone-400">Interview questions and code exercises</p>
+            <p className="text-xs text-stone-400">Viva and coding rounds</p>
           </div>
 
           <div className="grid gap-5 md:grid-cols-2">
@@ -356,7 +356,7 @@ export default function DashboardHomePage() {
                   href={user ? '/dashboard/review-details' : '/auth?redirectTo=%2Fdashboard%2Freview-details'}
                   className="text-xs text-red-400 hover:underline font-medium"
                 >
-                  View Granular Diagnostic &rarr;
+                  View diagnostic &rarr;
                 </Link>
                 <span className="text-xs text-stone-400">Six evaluation pillars &middot; 100 total points</span>
               </div>
