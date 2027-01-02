@@ -306,7 +306,7 @@ describe('Issue #13: atomic consume_interview_credit RPC, fail-closed handling, 
       join(process.cwd(), 'supabase/migrations/20261229130000_update_consume_interview_credit_rpc.sql'),
       'utf8',
     );
-    expect(migrationSql).toContain('(user_id = p_user_id OR student_id = p_user_id)');
+    expect(migrationSql).toContain('(user_id = p_user_id OR student_id::text = p_user_id::text)');
     expect(migrationSql).toContain('FOR UPDATE');
     expect(migrationSql).toContain("auth.role() <> 'service_role'");
 
