@@ -320,7 +320,7 @@ describe('LoginForm role-based welcome and redirect', () => {
     expect(screen.getByText('Loading administrative portal…')).toBeTruthy();
   });
 
-  it('rejects non-admin or unsafe redirectTo for admin users and falls back to /admin-interviews', async () => {
+  it('rejects non-admin or unsafe redirectTo for admin users and falls back to /admin-dashboard', async () => {
     mockSignIn.mockImplementation(async () => {
       mockStoreState = {
         ...mockStoreState,
@@ -335,7 +335,7 @@ describe('LoginForm role-based welcome and redirect', () => {
       })
     );
     await submitCredentials();
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/admin-interviews'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/admin-dashboard'));
     unmount();
 
     mockReplace.mockClear();
@@ -346,6 +346,6 @@ describe('LoginForm role-based welcome and redirect', () => {
       })
     );
     await submitCredentials();
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/admin-interviews'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/admin-dashboard'));
   });
 });

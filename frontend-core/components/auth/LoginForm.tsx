@@ -174,7 +174,7 @@ export function LoginForm({
         const destination = isAdmin
           ? isSafeAdminRedirect
             ? safeRedirectTo
-            : '/admin-interviews'
+            : '/admin-dashboard'
           : getAuthenticatedDestination({
               role: state.user.role,
               onboardingCompleted: Boolean(state.user.onboardingCompletedAt),
@@ -258,7 +258,7 @@ export function LoginForm({
 
       setIsRedirectingAdmin(true);
       setIsRedirecting(true);
-      router.replace('/admin-interviews');
+      router.replace('/admin-dashboard');
       router.refresh();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Registration failed.');

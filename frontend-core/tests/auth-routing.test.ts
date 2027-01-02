@@ -77,6 +77,27 @@ describe('safe auth routing', () => {
     expect(isAdminPathname('/administrator')).toBe(false);
   });
 
+  it('protects /admin-students and its detail routes like the other admin routes', () => {
+    for (const pathname of ['/admin-students', '/admin-students/abc-123']) {
+      expect(resolveAccessRedirect({
+        pathname,
+        authenticated: true,
+        role: 'student',
+        onboardingCompleted: true,
+      })).toBe('/dashboard');
+      expect(isAdminPathname(pathname)).toBe(true);
+      expect(resolveAccessRedirect({ pathname, authenticated: false })).toBe(
+        `/auth?redirectTo=${encodeURIComponent(pathname)}`
+      );
+      expect(resolveAccessRedirect({
+        pathname,
+        authenticated: true,
+        role: 'admin',
+        onboardingCompleted: true,
+      })).toBeNull();
+    }
+  });
+
   it('guards /action-plan like /dashboard/action-plan', () => {
     for (const pathname of ['/action-plan', '/dashboard/action-plan']) {
       expect(resolveAccessRedirect({ pathname, authenticated: false })).toBe(
