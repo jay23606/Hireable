@@ -103,7 +103,7 @@ BEGIN
   SELECT COUNT(*)::integer
   INTO completed_count
   FROM public.interview_sessions
-  WHERE (user_id = p_user_id OR student_id = p_user_id)
+  WHERE (user_id = p_user_id OR student_id::text = p_user_id::text)
     AND public.is_countable_logical_interview(status, config, result, parent_interview_id);
 
   RETURN COALESCE(completed_count, 0);
@@ -140,7 +140,7 @@ BEGIN
   INTO consumed_at, session_status, released_at
   FROM public.interview_sessions
   WHERE id = p_interview_id
-    AND (user_id = p_user_id OR student_id = p_user_id)
+    AND (user_id = p_user_id OR student_id::text = p_user_id::text)
   FOR UPDATE;
 
   IF NOT FOUND THEN
@@ -202,7 +202,7 @@ BEGIN
   INTO session_row
   FROM public.interview_sessions
   WHERE id = p_interview_id
-    AND (user_id = p_user_id OR student_id = p_user_id)
+    AND (user_id = p_user_id OR student_id::text = p_user_id::text)
   FOR UPDATE;
 
   IF NOT FOUND THEN
@@ -256,7 +256,7 @@ BEGIN
   INTO session_row
   FROM public.interview_sessions
   WHERE id = p_interview_id
-    AND (user_id = p_user_id OR student_id = p_user_id)
+    AND (user_id = p_user_id OR student_id::text = p_user_id::text)
   FOR UPDATE;
 
   IF NOT FOUND THEN
@@ -328,7 +328,16 @@ BEGIN
   END IF;
 
   FOR expired_record IN
-    SELECT id, COALESCE(user_id, student_id) AS owner_id
+    SELECT
+      id,
+      COALESCE(
+        user_id,
+        CASE
+          WHEN student_id::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN student_id::text::uuid
+          ELSE NULL
+        END
+      ) AS owner_id
     FROM public.interview_sessions
     WHERE status IN ('created', 'in_progress', 'active')
       AND credit_consumed_at IS NOT NULL

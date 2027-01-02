@@ -23,7 +23,7 @@ BEGIN
   INTO consumed_at
   FROM public.interview_sessions
   WHERE id = p_interview_id
-    AND (user_id = p_user_id OR student_id = p_user_id)
+    AND (user_id = p_user_id OR student_id::text = p_user_id::text)
   FOR UPDATE;
 
   IF NOT FOUND THEN

@@ -24,12 +24,16 @@ try:
         AgentSession,
         ConversationItemAddedEvent,
         JobContext,
+        JobExecutorType,
         cli,
         inference,
     )
     from livekit.agents.llm import ChatMessage
 except ImportError:
     class DummyAgentServer:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self.options = kwargs
+
         def rtc_session(self, *args: object, **kwargs: object):
             def decorator(f: object) -> object:
                 return f
@@ -41,6 +45,7 @@ except ImportError:
     AgentSession = object  # type: ignore[misc,assignment]
     ConversationItemAddedEvent = object  # type: ignore[misc,assignment]
     JobContext = object  # type: ignore[misc,assignment]
+    JobExecutorType = None  # type: ignore[misc,assignment]
     cli = None  # type: ignore[assignment]
     inference = None  # type: ignore[assignment]
     ChatMessage = object  # type: ignore[misc,assignment]
@@ -71,7 +76,56 @@ from scoring.result_store import (
 from scoring.schemas import InterviewContext, SessionConfig
 
 logger = logging.getLogger("mock-interview")
-server = AgentServer()
+
+
+def _is_truthy_env(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _build_agent_server_options() -> dict[str, object]:
+    """Build memory-safe AgentServer options for constrained hosts (e.g. Render 512MB)."""
+    low_memory = _is_truthy_env("LIVEKIT_LOW_MEMORY") or _is_truthy_env("RENDER")
+    options: dict[str, object] = {}
+
+    raw_executor = os.getenv("LIVEKIT_JOB_EXECUTOR_TYPE", "").strip().lower()
+    if not raw_executor and low_memory:
+        raw_executor = "thread"
+    if raw_executor == "thread" and JobExecutorType is not None:
+        options["job_executor_type"] = JobExecutorType.THREAD
+    elif raw_executor == "process" and JobExecutorType is not None:
+        options["job_executor_type"] = JobExecutorType.PROCESS
+
+    raw_idle = os.getenv("LIVEKIT_NUM_IDLE_PROCESSES", "").strip()
+    if raw_idle:
+        try:
+            options["num_idle_processes"] = max(0, int(raw_idle))
+        except ValueError:
+            logger.warning("Ignoring invalid LIVEKIT_NUM_IDLE_PROCESSES=%r", raw_idle)
+    elif low_memory:
+        options["num_idle_processes"] = 0
+
+    raw_load = os.getenv("LIVEKIT_LOAD_THRESHOLD", "").strip()
+    if raw_load:
+        try:
+            parsed_load = float(raw_load)
+            if parsed_load > 0:
+                options["load_threshold"] = parsed_load
+        except ValueError:
+            logger.warning("Ignoring invalid LIVEKIT_LOAD_THRESHOLD=%r", raw_load)
+    elif low_memory:
+        options["load_threshold"] = 0.9
+
+    return options
+
+
+def _build_agent_server() -> AgentServer:
+    options = _build_agent_server_options()
+    if options:
+        logger.info("Configuring LiveKit AgentServer with options: %s", sorted(options))
+    return AgentServer(**options)
+
+
+server = _build_agent_server()
 
 SUPPORTED_STT_LOCALES = frozenset({"en", "en-IN", "en-US", "en-GB", "en-AU"})
 DEFAULT_STT_LOCALE = "en-IN"
